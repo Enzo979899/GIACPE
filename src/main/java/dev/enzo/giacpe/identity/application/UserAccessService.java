@@ -63,7 +63,10 @@ public class UserAccessService {
         }
 
         users.save(updated);
-        access.appendAuditEvent("USER_ACCESS_CHANGED", actor.getUserId(), user, updated);
+        String eventType = user.isEnabled() && !updated.isEnabled()
+                ? "USER_DEACTIVATED"
+                : "USER_ACCESS_CHANGED";
+        access.appendAuditEvent(eventType, actor.getUserId(), user, updated);
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
