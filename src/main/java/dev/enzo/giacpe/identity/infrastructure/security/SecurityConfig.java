@@ -47,6 +47,12 @@ public class SecurityConfig {
                         ).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/me")
                         .authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/users/activation")
+                        .permitAll()
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/users/preauthorizations",
+                                "/api/users/*/activation-invitation/renew")
+                        .hasRole("GLOBAL_ADMIN")
                         .anyRequest().denyAll()
                 )
                 .exceptionHandling(exceptions -> exceptions
