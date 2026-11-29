@@ -78,10 +78,18 @@ public class AccountEnrollmentService {
     }
 
     public void activate(String token, String password) {
-        if (password.isBlank() || password.length() < 12
-                || password.getBytes(StandardCharsets.UTF_8).length > 72) {
+        if (password.isBlank() || password.length() < 8 || password.length() > 36) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "The password must contain at least 12 characters and fit in 72 UTF-8 bytes");
+                    "The password must contain between 8 and 36 characters and cannot be blank");
+        }
+        if (password.codePoints().anyMatch(codePoint -> codePoint == 0x20E3 || codePoint == 0xFE0F
+                || (codePoint > 0x7F && Character.isEmoji(codePoint)))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The password cannot contain emoji");
+        }
+        if (password.getBytes(StandardCharsets.UTF_8).length > 72) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The password exceeds 72 UTF-8 bytes. Use fewer multibyte characters");
         }
 
         UUID userId = enrollment.consumeInvitation(hashToken(token))
