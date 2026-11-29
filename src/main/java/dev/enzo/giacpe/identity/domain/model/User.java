@@ -1,6 +1,7 @@
 package dev.enzo.giacpe.identity.domain.model;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
@@ -102,6 +103,27 @@ public class User {
 
         return new User(userId, name, email, passwordHash, userRole,
                 ActivationStatus.ACTIVATED, true, createdAt, now);
+    }
+
+    public boolean isActiveGlobalAdmin() {
+        return activationStatus == ActivationStatus.ACTIVATED
+                && enabled && userRole == UserRole.GLOBAL_ADMIN;
+    }
+
+    public User changeAccess(UserRole role, boolean enabled, Instant now) {
+        if (activationStatus != ActivationStatus.ACTIVATED) {
+            throw new IllegalStateException("Only activated accounts can change access");
+        }
+
+        // PostgreSQL stores timestamps at microsecond precision.
+        Instant changedAt = now.truncatedTo(ChronoUnit.MICROS);
+        Instant previousChange = updatedAt.truncatedTo(ChronoUnit.MICROS);
+        if (!changedAt.isAfter(previousChange)) {
+            changedAt = previousChange.plus(1, ChronoUnit.MICROS);
+        }
+
+        return new User(userId, name, email, passwordHash, role,
+                activationStatus, enabled, createdAt, changedAt);
     }
 
 }

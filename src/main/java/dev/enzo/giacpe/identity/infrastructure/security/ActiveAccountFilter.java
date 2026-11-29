@@ -40,11 +40,14 @@ public class ActiveAccountFilter extends OncePerRequestFilter {
             return;
         }
 
-        boolean accountValid = userRepository
+        boolean accountValid = authentication.getPrincipal()
+                instanceof DatabaseUserDetailsService.AccountPrincipal principal
+                && userRepository
                 .findByEmail(authentication.getName())
                 .filter(user ->
                         user.getActivationStatus() == ActivationStatus.ACTIVATED
                                 && user.isEnabled()
+                                && principal.matchesAccount(user)
                                 && authentication.getAuthorities().stream()
                                 .filter(authority -> authority.getAuthority()
                                         .startsWith("ROLE_"))
