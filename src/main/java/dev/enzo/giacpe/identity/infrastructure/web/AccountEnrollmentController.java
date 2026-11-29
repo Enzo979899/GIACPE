@@ -82,7 +82,7 @@ public class AccountEnrollmentController {
 
     public record ActivateUserRequest(
             @NotNull @Pattern(regexp = "[A-Za-z0-9_-]{43}") String token,
-            @NotBlank @Size(min = 12, max = 72) String password) {}
+            @NotBlank @Size(min = 8, max = 36) String password) {}
 
     public record ActivationInvitationResponse(
             UUID userId, String activationUrl, OffsetDateTime expiresAt) {}
