@@ -45,6 +45,7 @@ public class SecurityConfig {
                                 "/api/auth/csrf",
                                 "/api/auth/login"
                         ).permitAll()
+                        .requestMatchers(HttpMethod.GET, "/activate").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/me")
                         .authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/users/activation")
