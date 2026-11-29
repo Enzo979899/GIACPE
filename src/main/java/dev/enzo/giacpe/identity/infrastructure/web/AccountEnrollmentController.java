@@ -18,8 +18,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.util.UriComponentsBuilder;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
@@ -28,14 +29,32 @@ import java.util.UUID;
 public class AccountEnrollmentController {
 
     private final AccountEnrollmentService enrollment;
-    private final String activationPageUrl;
+    private final URI activationPageUrl;
 
     public AccountEnrollmentController(
             AccountEnrollmentService enrollment,
             @Value("${giacpe.activation-page-url:http://localhost:8080/activate}")
             String activationPageUrl) {
         this.enrollment = enrollment;
-        this.activationPageUrl = activationPageUrl;
+        this.activationPageUrl = validateActivationPageUrl(activationPageUrl);
+    }
+
+    private static URI validateActivationPageUrl(String configuredUrl) {
+        String error = "giacpe.activation-page-url must be an absolute HTTP or HTTPS URL with a valid host and port";
+        URI url;
+        try {
+            url = new URI(configuredUrl).parseServerAuthority();
+        } catch (URISyntaxException exception) {
+            throw new IllegalArgumentException(error);
+        }
+
+        String scheme = url.getScheme();
+        int port = url.getPort();
+        if ((!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))
+                || url.getHost() == null || port == 0 || port > 65535) {
+            throw new IllegalArgumentException(error);
+        }
+        return url;
     }
 
     @PostMapping("/preauthorizations")
@@ -66,10 +85,7 @@ public class AccountEnrollmentController {
 
     private ActivationInvitationResponse toResponse(
             AccountEnrollmentService.IssuedInvitation invitation) {
-        String activationUrl = UriComponentsBuilder.fromUriString(activationPageUrl)
-                .fragment("token=" + invitation.token())
-                .build()
-                .toUriString();
+        String activationUrl = activationPageUrl.resolve("#token=" + invitation.token()).toASCIIString();
 
         return new ActivationInvitationResponse(
                 invitation.userId(), activationUrl, invitation.expiresAt());
