@@ -1,0 +1,40 @@
+package dev.enzo.giacpe.identity.infrastructure.web;
+
+import dev.enzo.giacpe.identity.application.UserAccessService;
+import dev.enzo.giacpe.identity.domain.model.UserRole;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.UUID;
+
+@RestController
+public class UserAccessController {
+
+    private final UserAccessService access;
+
+    public UserAccessController(UserAccessService access) {
+        this.access = access;
+    }
+
+    @PutMapping("/api/users/{userId}/access")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void changeAccess(@PathVariable UUID userId, @Valid @RequestBody ChangeUserAccessRequest request) {
+        switch (access.changeAccess(userId, request.role(), request.enabled())) {
+            case SUCCESS -> { }
+            case USER_NOT_FOUND -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
+            case USER_PENDING -> throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Only activated accounts can change access");
+            case LAST_ACTIVE_GLOBAL_ADMIN -> throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "The last active global administrator must retain access");
+        }
+    }
+
+    public record ChangeUserAccessRequest(@NotNull UserRole role, @NotNull Boolean enabled) {}
+}
