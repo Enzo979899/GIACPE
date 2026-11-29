@@ -104,4 +104,18 @@ public class User {
                 ActivationStatus.ACTIVATED, true, createdAt, now);
     }
 
+    public boolean isActiveGlobalAdmin() {
+        return activationStatus == ActivationStatus.ACTIVATED
+                && enabled && userRole == UserRole.GLOBAL_ADMIN;
+    }
+
+    public User changeAccess(UserRole role, boolean enabled, Instant now) {
+        if (activationStatus != ActivationStatus.ACTIVATED) {
+            throw new IllegalStateException("Only activated accounts can change access");
+        }
+
+        return new User(userId, name, email, passwordHash, role,
+                activationStatus, enabled, createdAt, now);
+    }
+
 }
