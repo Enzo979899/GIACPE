@@ -6,6 +6,8 @@ import dev.enzo.giacpe.identity.domain.model.User;
 import dev.enzo.giacpe.identity.domain.model.UserRole;
 import dev.enzo.giacpe.identity.domain.repository.UserRepository;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -30,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -72,14 +75,15 @@ class AccountEnrollmentControllerIntegrationTest {
 
     private Invitation readInvitation(String responseBody) throws Exception {
         var json = objectMapper.readTree(responseBody);
-        String fragment = URI.create(json.get("activationUrl").asText()).getFragment();
+        URI activationUrl = URI.create(json.get("activationUrl").asText());
+        String fragment = activationUrl.getFragment();
         assertNotNull(fragment);
         assertTrue(fragment.startsWith("token="));
         String token = fragment.substring("token=".length());
         assertTrue(token.matches("[A-Za-z0-9_-]{43}"));
 
         return new Invitation(UUID.fromString(json.get("userId").asText()), token,
-                OffsetDateTime.parse(json.get("expiresAt").asText()));
+                OffsetDateTime.parse(json.get("expiresAt").asText()), activationUrl);
     }
 
     private List<AuditEvent> auditEvents(UUID userId) {
@@ -129,20 +133,40 @@ class AccountEnrollmentControllerIntegrationTest {
     }
 
     private MockHttpServletRequestBuilder activationRequest(String token) {
+        return activationRequest(token, PASSWORD);
+    }
+
+    private MockHttpServletRequestBuilder activationRequest(String token, String password) {
         return post(ACTIVATION)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"token":"%s","password":"%s"}
-                        """.formatted(token, PASSWORD));
+                        """.formatted(token, password));
     }
 
     private String uniqueEmail() {
         return "enrollment-" + UUID.randomUUID() + "@example.com";
     }
 
-    private record Invitation(UUID userId, String token, OffsetDateTime expiresAt) {}
+    private record Invitation(UUID userId, String token, OffsetDateTime expiresAt, URI activationUrl) {}
 
     private record AuditEvent(String type, UUID actorId) {}
+
+    @ParameterizedTest
+    @ValueSource(ints = {8, 36})
+    void shouldAcceptPasswordLengthBoundariesWithoutConsumingInvitationOnInvalidPassword(int length) throws Exception {
+        User admin = createActiveUser(UserRole.GLOBAL_ADMIN);
+        Invitation invitation = preauthorize(login(admin.getEmail()), uniqueEmail());
+
+        for (String invalidPassword : List.of("a".repeat(7), "ñ".repeat(37), "€".repeat(25), "válid123😀", "válid1231️⃣")) {
+            mockMvc.perform(activationRequest(invitation.token(), invalidPassword).with(csrf()))
+                    .andExpect(status().isBadRequest());
+        }
+
+        String validPassword = length == 36 ? "ñ".repeat(length) : "áñ12#*€7";
+        mockMvc.perform(activationRequest(invitation.token(), validPassword).with(csrf()))
+                .andExpect(status().isNoContent());
+    }
 
     @Test
     void shouldPreauthorizeActivateLoginAndLogoutWithAuditEvents() throws Exception {
@@ -166,7 +190,20 @@ class AccountEnrollmentControllerIntegrationTest {
         assertNotEquals(invitation.token(), storedHash);
 
         mockMvc.perform(loginRequest(email)).andExpect(status().isUnauthorized());
-        mockMvc.perform(activationRequest(invitation.token()).with(csrf()))
+        mockMvc.perform(get(invitation.activationUrl().getPath()))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+                .andExpect(header().string("Cache-Control", "no-store"));
+
+        var csrfResult = mockMvc.perform(get("/api/auth/csrf"))
+                .andExpect(status().isOk())
+                .andReturn();
+        var csrfToken = objectMapper.readTree(csrfResult.getResponse().getContentAsString());
+        var activationSession = (MockHttpSession) csrfResult.getRequest().getSession(false);
+        assertNotNull(activationSession);
+        mockMvc.perform(activationRequest(invitation.token())
+                        .session(activationSession)
+                        .header(csrfToken.get("headerName").asText(), csrfToken.get("token").asText()))
                 .andExpect(status().isNoContent());
 
         User active = userRepository.findById(invitation.userId()).orElseThrow();
