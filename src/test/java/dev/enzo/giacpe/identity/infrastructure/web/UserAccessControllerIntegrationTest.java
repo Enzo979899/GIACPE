@@ -14,8 +14,12 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.session.SessionRegistry;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -58,6 +62,9 @@ class UserAccessControllerIntegrationTest {
 
     @Autowired
     private SessionRegistry sessionRegistry;
+
+    @Autowired
+    private AuthenticationManager authenticationManager;
 
     private final List<UUID> userIds = new ArrayList<>();
 
@@ -175,6 +182,31 @@ class UserAccessControllerIntegrationTest {
                 .list();
         assertEquals(List.of("FIELD_OFFICER:MANAGER:true:true",
                 "MANAGER:MANAGER:true:false", "MANAGER:MANAGER:false:true"), transitions);
+    }
+
+    @Test
+    void shouldRejectSessionRegisteredAfterAccessWasRevokedAndRestored() throws Exception {
+        User admin = createUser(UserRole.GLOBAL_ADMIN);
+        User officer = createUser(UserRole.FIELD_OFFICER);
+        MockHttpSession adminSession = login(admin);
+        var authentication = authenticationManager.authenticate(
+                UsernamePasswordAuthenticationToken.unauthenticated(officer.getEmail(), PASSWORD));
+
+        mockMvc.perform(changeRequest(officer, UserRole.FIELD_OFFICER, false).session(adminSession).with(csrf()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(changeRequest(officer, UserRole.FIELD_OFFICER, true).session(adminSession).with(csrf()))
+                .andExpect(status().isNoContent());
+
+        // Resume a login that authenticated before access changed but registered its session later.
+        MockHttpSession lateSession = new MockHttpSession();
+        var context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(authentication);
+        lateSession.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, context);
+        sessionRegistry.registerNewSession(lateSession.getId(), authentication.getPrincipal());
+
+        mockMvc.perform(get("/api/auth/me").session(lateSession)).andExpect(status().isUnauthorized());
+        assertTrue(lateSession.isInvalid());
+        mockMvc.perform(get("/api/auth/me").session(login(officer))).andExpect(status().isOk());
     }
 
     @Test
