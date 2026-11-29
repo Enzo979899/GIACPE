@@ -95,4 +95,13 @@ public class User {
         return updatedAt;
     }
 
+    public User activate(String passwordHash, Instant now) {
+        if (activationStatus != ActivationStatus.PENDING) {
+            throw new IllegalStateException("The account is not pending activation");
+        }
+
+        return new User(userId, name, email, passwordHash, userRole,
+                ActivationStatus.ACTIVATED, true, createdAt, now);
+    }
+
 }
