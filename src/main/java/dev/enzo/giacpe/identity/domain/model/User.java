@@ -115,7 +115,6 @@ public class User {
             throw new IllegalStateException("Only activated accounts can change access");
         }
 
-        // PostgreSQL stores timestamps at microsecond precision.
         Instant changedAt = now.truncatedTo(ChronoUnit.MICROS);
         Instant previousChange = updatedAt.truncatedTo(ChronoUnit.MICROS);
         if (!changedAt.isAfter(previousChange)) {
