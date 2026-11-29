@@ -49,6 +49,12 @@ Sustituye el correo de ejemplo y los valores entre ángulos por el correo y las 
 
    La cuenta permanece en PostgreSQL y puede iniciar sesión con el correo y la contraseña configurados.
 
+## Abrir una invitación de activación en local
+
+Abre el `activationUrl` devuelto al preautorizar una cuenta en el navegador del equipo donde se ejecuta GIACPE. Con la configuración predeterminada, el enlace abre `http://localhost:8080/activate` y la persona invitada puede establecer su contraseña desde el formulario.
+
+Si pruebas desde otro equipo o cambias el puerto, arranca la aplicación con `--giacpe.activation-page-url=http://HOST:PUERTO/activate`, usando una dirección accesible desde el navegador de la persona invitada.
+
 ## Si falla el arranque
 
 - `An initial global administrator already exists` significa que la base de datos ya contiene una cuenta con el rol `GLOBAL_ADMIN`. Arranca con la provisión desactivada.
