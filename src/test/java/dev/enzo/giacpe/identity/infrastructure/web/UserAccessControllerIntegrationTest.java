@@ -169,19 +169,41 @@ class UserAccessControllerIntegrationTest {
         login(officer);
 
         List<String> transitions = jdbc.sql("""
-                SELECT (details ->> 'previousRole') || ':' || (details ->> 'requestedRole')
+                SELECT event_type || ':' || (details ->> 'previousRole') || ':' || (details ->> 'requestedRole')
                     || ':' || (details ->> 'previousEnabled') || ':' || (details ->> 'requestedEnabled')
                 FROM audit_events
                 WHERE actor_user_id = :actorId AND subject_user_id = :subjectId
-                  AND event_type = 'USER_ACCESS_CHANGED'
                 ORDER BY id
                 """)
                 .param("actorId", admin.getUserId())
                 .param("subjectId", officer.getUserId())
                 .query(String.class)
                 .list();
-        assertEquals(List.of("FIELD_OFFICER:MANAGER:true:true",
-                "MANAGER:MANAGER:true:false", "MANAGER:MANAGER:false:true"), transitions);
+        assertEquals(List.of("USER_ACCESS_CHANGED:FIELD_OFFICER:MANAGER:true:true",
+                "USER_DEACTIVATED:MANAGER:MANAGER:true:false",
+                "USER_ACCESS_CHANGED:MANAGER:MANAGER:false:true"), transitions);
+    }
+
+    @Test
+    void shouldPreserveTheAccountAndAuditDeactivationOnlyOnce() throws Exception {
+        User admin = createUser(UserRole.GLOBAL_ADMIN);
+        User officer = createUser(UserRole.FIELD_OFFICER);
+        MockHttpSession session = login(admin);
+        User before = users.findById(officer.getUserId()).orElseThrow();
+
+        mockMvc.perform(changeRequest(officer, UserRole.FIELD_OFFICER, false).session(session).with(csrf()))
+                .andExpect(status().isNoContent());
+        User deactivated = users.findById(officer.getUserId()).orElseThrow();
+
+        mockMvc.perform(changeRequest(officer, UserRole.FIELD_OFFICER, false).session(session).with(csrf()))
+                .andExpect(status().isNoContent());
+        User afterRetry = users.findById(officer.getUserId()).orElseThrow();
+
+        assertFalse(afterRetry.isEnabled());
+        assertEquals(officer.getEmail(), afterRetry.getEmail());
+        assertEquals(before.getCreatedAt(), afterRetry.getCreatedAt());
+        assertEquals(deactivated.getUpdatedAt(), afterRetry.getUpdatedAt());
+        assertEquals(List.of("USER_DEACTIVATED"), auditTypes(officer));
     }
 
     @Test
@@ -260,7 +282,10 @@ class UserAccessControllerIntegrationTest {
                 users.findById(second.getUserId()).orElseThrow().isActiveGlobalAdmin());
         List<String> events = new ArrayList<>(auditTypes(first));
         events.addAll(auditTypes(second));
-        assertEquals(List.of("LAST_GLOBAL_ADMIN_CHANGE_REJECTED", "USER_ACCESS_CHANGED"),
+        String expectedChange = users.findById(second.getUserId()).orElseThrow().isEnabled()
+                ? "USER_ACCESS_CHANGED"
+                : "USER_DEACTIVATED";
+        assertEquals(List.of("LAST_GLOBAL_ADMIN_CHANGE_REJECTED", expectedChange),
                 events.stream().sorted().toList());
     }
 }
