@@ -219,7 +219,6 @@ class UserAccessControllerIntegrationTest {
         mockMvc.perform(changeRequest(officer, UserRole.FIELD_OFFICER, true).session(adminSession).with(csrf()))
                 .andExpect(status().isNoContent());
 
-        // Resume a login that authenticated before access changed but registered its session later.
         MockHttpSession lateSession = new MockHttpSession();
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(authentication);
