@@ -45,8 +45,15 @@ public class SecurityConfig {
                                 "/api/auth/csrf",
                                 "/api/auth/login"
                         ).permitAll()
+                        .requestMatchers(HttpMethod.GET, "/activate").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/me")
                         .authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/users/activation")
+                        .permitAll()
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/users/preauthorizations",
+                                "/api/users/*/activation-invitation/renew")
+                        .hasRole("GLOBAL_ADMIN")
                         .anyRequest().denyAll()
                 )
                 .exceptionHandling(exceptions -> exceptions
