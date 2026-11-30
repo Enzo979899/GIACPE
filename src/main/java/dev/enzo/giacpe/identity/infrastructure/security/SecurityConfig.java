@@ -54,6 +54,8 @@ public class SecurityConfig {
                                 "/api/users/preauthorizations",
                                 "/api/users/*/activation-invitation/renew")
                         .hasRole("GLOBAL_ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/users")
+                        .hasRole("GLOBAL_ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/api/users/*/access")
                         .hasRole("GLOBAL_ADMIN")
                         .anyRequest().denyAll()
