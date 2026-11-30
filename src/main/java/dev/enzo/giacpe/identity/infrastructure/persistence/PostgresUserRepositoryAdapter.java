@@ -3,8 +3,10 @@ package dev.enzo.giacpe.identity.infrastructure.persistence;
 import dev.enzo.giacpe.identity.domain.model.User;
 import dev.enzo.giacpe.identity.domain.model.UserRole;
 import dev.enzo.giacpe.identity.domain.repository.UserRepository;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -22,6 +24,13 @@ public class PostgresUserRepositoryAdapter implements UserRepository {
         UserJpaEntity entity = UserPersistenceMapper.toEntity(user);
         UserJpaEntity saved = repository.save(entity);
         return UserPersistenceMapper.toDomain(saved);
+    }
+
+    @Override
+    public List<User> findAll() {
+        return repository.findAll(Sort.by("email", "id")).stream()
+                .map(UserPersistenceMapper::toDomain)
+                .toList();
     }
 
     @Override
