@@ -16,6 +16,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -30,6 +31,12 @@ public class UserAccessService {
         this.users = users;
         this.access = access;
         this.sessions = sessions;
+    }
+
+    @PreAuthorize("hasRole('GLOBAL_ADMIN')")
+    @Transactional(readOnly = true)
+    public List<User> listUsers() {
+        return users.findAll();
     }
 
     @PreAuthorize("hasRole('GLOBAL_ADMIN')")
