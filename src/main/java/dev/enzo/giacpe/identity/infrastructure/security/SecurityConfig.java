@@ -58,6 +58,12 @@ public class SecurityConfig {
                         .hasRole("GLOBAL_ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/api/users/*/access")
                         .hasRole("GLOBAL_ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/zones", "/api/zones/*")
+                        .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
+                        .requestMatchers(HttpMethod.POST, "/api/zones")
+                        .hasRole("GLOBAL_ADMIN")
+                        .requestMatchers(HttpMethod.PUT, "/api/zones/*", "/api/zones/*/deactivation")
+                        .hasRole("GLOBAL_ADMIN")
                         .anyRequest().denyAll()
                 )
                 .exceptionHandling(exceptions -> exceptions
