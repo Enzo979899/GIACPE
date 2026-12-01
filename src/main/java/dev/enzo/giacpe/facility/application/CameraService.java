@@ -1,0 +1,105 @@
+package dev.enzo.giacpe.facility.application;
+
+import dev.enzo.giacpe.facility.domain.model.Camera;
+import dev.enzo.giacpe.facility.domain.model.CameraStatus;
+import dev.enzo.giacpe.facility.domain.model.Zone;
+import dev.enzo.giacpe.facility.domain.model.ZoneStatus;
+import dev.enzo.giacpe.facility.infrastructure.persistence.CameraRepository;
+import dev.enzo.giacpe.facility.infrastructure.persistence.ZoneRepository;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+@Service
+@PreAuthorize("hasRole('GLOBAL_ADMIN')")
+@Transactional
+public class CameraService {
+
+    private final CameraRepository cameras;
+    private final ZoneRepository zones;
+    private final FacilityAdministrator administrator;
+
+    public CameraService(CameraRepository cameras, ZoneRepository zones, FacilityAdministrator administrator) {
+        this.cameras = cameras;
+        this.zones = zones;
+        this.administrator = administrator;
+    }
+
+    @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
+    @Transactional(readOnly = true)
+    public List<Camera> list() {
+        return cameras.findAll();
+    }
+
+    @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
+    @Transactional(readOnly = true)
+    public Optional<Camera> find(UUID id) {
+        return cameras.findById(id);
+    }
+
+    public Camera create(String technicalReference, CameraStatus status, UUID zoneId) {
+        UUID actorId = administrator.currentId();
+        Camera camera = new Camera(UUID.randomUUID(), technicalReference.strip(), status, zoneId);
+        validateZone(camera);
+        try {
+            cameras.insert(camera);
+        } catch (DuplicateKeyException exception) {
+            throw duplicateReference(exception);
+        }
+        cameras.appendAuditEvent("CAMERA_CREATED", actorId, null, camera);
+        return camera;
+    }
+
+    public Optional<Camera> update(UUID id, String technicalReference, CameraStatus status, UUID zoneId) {
+        UUID actorId = administrator.currentId();
+        return cameras.findByIdForUpdate(id).map(before -> saveChange(
+                actorId, before, new Camera(id, technicalReference.strip(), status, zoneId)));
+    }
+
+    private Camera saveChange(UUID actorId, Camera before, Camera after) {
+        if (before.equals(after)) {
+            return before;
+        }
+
+        validateZone(after);
+        try {
+            cameras.update(after);
+        } catch (DuplicateKeyException exception) {
+            throw duplicateReference(exception);
+        }
+
+        String eventType = before.status() == after.status() ? "CAMERA_UPDATED" : switch (after.status()) {
+            case ACTIVE -> "CAMERA_ACTIVATED";
+            case INACTIVE -> "CAMERA_DEACTIVATED";
+        };
+        cameras.appendAuditEvent(eventType, actorId, before, after);
+        return after;
+    }
+
+    private void validateZone(Camera camera) {
+        UUID zoneId = camera.zoneId();
+        if (zoneId == null) {
+            if (camera.status() == CameraStatus.ACTIVE) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An active camera requires a zone");
+            }
+            return;
+        }
+
+        Zone zone = zones.findByIdForUpdate(zoneId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Zone not found"));
+        if (camera.status() == CameraStatus.ACTIVE && zone.status() != ZoneStatus.ACTIVE) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "An active camera requires an active zone");
+        }
+    }
+
+    private ResponseStatusException duplicateReference(DuplicateKeyException cause) {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "Camera technical reference already exists", cause);
+    }
+}
