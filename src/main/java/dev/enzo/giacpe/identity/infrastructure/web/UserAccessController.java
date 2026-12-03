@@ -6,6 +6,7 @@ import dev.enzo.giacpe.identity.domain.model.UserRole;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -46,6 +47,27 @@ public class UserAccessController {
                     "The last active global administrator must retain access");
         }
     }
+
+    @GetMapping("/api/users/{userId}/primary-zone")
+    public PrimaryZoneResponse getPrimaryZone(@PathVariable UUID userId) {
+        return new PrimaryZoneResponse(access.getPrimaryZone(userId));
+    }
+
+    @PutMapping("/api/users/{userId}/primary-zone")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void setPrimaryZone(@PathVariable UUID userId, @Valid @RequestBody SetPrimaryZoneRequest request) {
+        access.changePrimaryZone(userId, request.zoneId());
+    }
+
+    @DeleteMapping("/api/users/{userId}/primary-zone")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void removePrimaryZone(@PathVariable UUID userId) {
+        access.changePrimaryZone(userId, null);
+    }
+
+    public record PrimaryZoneResponse(UUID zoneId) {}
+
+    public record SetPrimaryZoneRequest(@NotNull UUID zoneId) {}
 
     public record UserSummaryResponse(UUID id, String name, String email, UserRole role,
                                       ActivationStatus activationStatus, boolean enabled) {}
