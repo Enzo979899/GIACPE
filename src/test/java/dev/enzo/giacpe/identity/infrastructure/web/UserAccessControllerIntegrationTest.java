@@ -34,6 +34,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -66,10 +67,13 @@ class UserAccessControllerIntegrationTest {
     @Autowired
     private AuthenticationManager authenticationManager;
 
+    private static final String PRIMARY_ZONE_PATH = "/api/users/{userId}/primary-zone";
+
     private final List<UUID> userIds = new ArrayList<>();
+    private final List<UUID> zoneIds = new ArrayList<>();
 
     @AfterEach
-    void deleteTestUsers() {
+    void deleteTestData() {
         for (UUID userId : userIds) {
             jdbc.sql("DELETE FROM audit_events WHERE actor_user_id = :id OR subject_user_id = :id")
                     .param("id", userId)
@@ -78,6 +82,126 @@ class UserAccessControllerIntegrationTest {
         for (UUID userId : userIds) {
             jdbc.sql("DELETE FROM users WHERE id = :id").param("id", userId).update();
         }
+        for (UUID zoneId : zoneIds) {
+            jdbc.sql("DELETE FROM zones WHERE id = :id").param("id", zoneId).update();
+        }
+    }
+
+    private UUID createZone() {
+        UUID id = UUID.randomUUID();
+        jdbc.sql("INSERT INTO zones (id, name, status) VALUES (:id, 'Test zone', 'ACTIVE')")
+                .param("id", id).update();
+        zoneIds.add(id);
+        return id;
+    }
+
+    private MockHttpServletRequestBuilder setPrimaryZone(UUID userId, UUID zoneId) {
+        return put(PRIMARY_ZONE_PATH, userId).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"zoneId":"%s"}
+                        """.formatted(zoneId));
+    }
+
+    private List<PrimaryZoneChange> primaryZoneChanges(UUID userId) {
+        return jdbc.sql("""
+                SELECT actor_user_id, (details ->> 'previousZoneId')::uuid AS previous_zone_id,
+                    (details ->> 'zoneId')::uuid AS zone_id
+                FROM audit_events
+                WHERE subject_user_id = :userId AND event_type = 'USER_PRIMARY_ZONE_CHANGED'
+                ORDER BY id
+                """)
+                .param("userId", userId)
+                .query((row, index) -> new PrimaryZoneChange(row.getObject("actor_user_id", UUID.class),
+                        row.getObject("previous_zone_id", UUID.class), row.getObject("zone_id", UUID.class)))
+                .list();
+    }
+
+    private record PrimaryZoneChange(UUID actorId, UUID previousZoneId, UUID zoneId) {}
+
+    @Test
+    void shouldAssignReplaceAndRemovePrimaryZoneWithAudit() throws Exception {
+        User manager = createUser(UserRole.MANAGER);
+        User admin = createUser(UserRole.GLOBAL_ADMIN);
+        UUID officerId = createUser(UserRole.FIELD_OFFICER).getUserId();
+        UUID anotherOfficerId = createUser(UserRole.FIELD_OFFICER).getUserId();
+        MockHttpSession managerSession = login(manager);
+        MockHttpSession adminSession = login(admin);
+        UUID firstZoneId = createZone();
+        UUID secondZoneId = createZone();
+
+        mockMvc.perform(get(PRIMARY_ZONE_PATH, officerId).session(managerSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.zoneId").isEmpty());
+        mockMvc.perform(setPrimaryZone(officerId, firstZoneId).session(managerSession).with(csrf()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(setPrimaryZone(anotherOfficerId, firstZoneId).session(adminSession).with(csrf()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(setPrimaryZone(officerId, firstZoneId).session(adminSession).with(csrf()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(setPrimaryZone(officerId, secondZoneId).session(adminSession).with(csrf()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get(PRIMARY_ZONE_PATH, officerId).session(managerSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.zoneId").value(secondZoneId.toString()));
+        mockMvc.perform(delete(PRIMARY_ZONE_PATH, officerId).session(managerSession).with(csrf()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(delete(PRIMARY_ZONE_PATH, officerId).session(adminSession).with(csrf()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get(PRIMARY_ZONE_PATH, officerId).session(adminSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.zoneId").isEmpty());
+        mockMvc.perform(get(PRIMARY_ZONE_PATH, anotherOfficerId).session(managerSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.zoneId").value(firstZoneId.toString()));
+
+        assertEquals(List.of(
+                new PrimaryZoneChange(manager.getUserId(), null, firstZoneId),
+                new PrimaryZoneChange(admin.getUserId(), firstZoneId, secondZoneId),
+                new PrimaryZoneChange(manager.getUserId(), secondZoneId, null)), primaryZoneChanges(officerId));
+    }
+
+    @Test
+    void shouldRejectUnauthorizedAndInvalidPrimaryZoneChanges() throws Exception {
+        User manager = createUser(UserRole.MANAGER);
+        User officer = createUser(UserRole.FIELD_OFFICER);
+        UUID officerId = officer.getUserId();
+        UUID zoneId = createZone();
+        MockHttpSession managerSession = login(manager);
+        MockHttpSession officerSession = login(officer);
+
+        mockMvc.perform(setPrimaryZone(officerId, zoneId).with(csrf()))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(setPrimaryZone(officerId, zoneId).session(officerSession).with(csrf()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(delete(PRIMARY_ZONE_PATH, officerId).session(officerSession).with(csrf()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(setPrimaryZone(officerId, zoneId).session(managerSession))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(setPrimaryZone(manager.getUserId(), zoneId).session(managerSession).with(csrf()))
+                .andExpect(status().isConflict());
+        mockMvc.perform(setPrimaryZone(UUID.randomUUID(), zoneId).session(managerSession).with(csrf()))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(setPrimaryZone(officerId, UUID.randomUUID()).session(managerSession).with(csrf()))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(put(PRIMARY_ZONE_PATH, officerId).session(managerSession).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        assertTrue(primaryZoneChanges(officerId).isEmpty());
+    }
+
+    @Test
+    void shouldAuditRemovalWhenAnOfficerChangesRole() throws Exception {
+        User admin = createUser(UserRole.GLOBAL_ADMIN);
+        User officer = createUser(UserRole.FIELD_OFFICER);
+        MockHttpSession adminSession = login(admin);
+        UUID zoneId = createZone();
+
+        mockMvc.perform(setPrimaryZone(officer.getUserId(), zoneId).session(adminSession).with(csrf()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(changeRequest(officer, UserRole.MANAGER, true).session(adminSession).with(csrf()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(changeRequest(officer, UserRole.FIELD_OFFICER, true).session(adminSession).with(csrf()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get(PRIMARY_ZONE_PATH, officer.getUserId()).session(adminSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.zoneId").isEmpty());
+        assertEquals(List.of(new PrimaryZoneChange(admin.getUserId(), null, zoneId),
+                new PrimaryZoneChange(admin.getUserId(), zoneId, null)), primaryZoneChanges(officer.getUserId()));
     }
 
     private List<String> auditTypes(User user) {
