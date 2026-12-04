@@ -72,6 +72,17 @@ public class SecurityConfig {
                         .hasRole("GLOBAL_ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/api/zones/*", "/api/zones/*/deactivation", "/api/cameras/*")
                         .hasRole("GLOBAL_ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/floors", "/api/floors/*", "/api/floor-plans",
+                                "/api/floor-plans/*", "/api/floor-plans/*/image")
+                        .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
+                        .requestMatchers(HttpMethod.POST, "/api/floors", "/api/floor-plans")
+                        .hasRole("GLOBAL_ADMIN")
+                        .requestMatchers(HttpMethod.PUT, "/api/floors/*/plan", "/api/floors/*/plan/deactivation",
+                                "/api/floor-plans/*/cameras/*", "/api/floor-plans/*/zones/*")
+                        .hasRole("GLOBAL_ADMIN")
+                        .requestMatchers(HttpMethod.DELETE, "/api/floors/*", "/api/floor-plans/*",
+                                "/api/floor-plans/*/cameras/*", "/api/floor-plans/*/zones/*")
+                        .hasRole("GLOBAL_ADMIN")
                         .anyRequest().denyAll()
                 )
                 .exceptionHandling(exceptions -> exceptions
