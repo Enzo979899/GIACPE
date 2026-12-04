@@ -35,6 +35,13 @@ public class UserAccessController {
                 .toList();
     }
 
+    @GetMapping("/api/users/field-officers")
+    public List<FieldOfficerOptionResponse> listFieldOfficers() {
+        return access.listActiveFieldOfficers().stream()
+                .map(officer -> new FieldOfficerOptionResponse(officer.id(), officer.name(), officer.primaryZoneId()))
+                .toList();
+    }
+
     @PutMapping("/api/users/{userId}/access")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void changeAccess(@PathVariable UUID userId, @Valid @RequestBody ChangeUserAccessRequest request) {
@@ -64,6 +71,8 @@ public class UserAccessController {
     public void removePrimaryZone(@PathVariable UUID userId) {
         access.changePrimaryZone(userId, null);
     }
+
+    public record FieldOfficerOptionResponse(UUID id, String name, UUID primaryZoneId) {}
 
     public record PrimaryZoneResponse(UUID zoneId) {}
 

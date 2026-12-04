@@ -46,6 +46,12 @@ public class UserAccessService {
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
     @Transactional(readOnly = true)
+    public List<UserAccessRepository.FieldOfficerOption> listActiveFieldOfficers() {
+        return access.findActiveFieldOfficers();
+    }
+
+    @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
+    @Transactional(readOnly = true)
     public UUID getPrimaryZone(UUID userId) {
         return requireFieldOfficer(userId).zoneId();
     }
@@ -62,8 +68,13 @@ public class UserAccessService {
                 .orElseThrow(() -> new AccessDeniedException("An active administrator or manager is required"));
 
         var assignment = requireFieldOfficer(userId);
-        if (zoneId != null && zones.findById(zoneId).isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Zone not found");
+        if (zoneId != null) {
+            if (!assignment.active()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Only active field officers can be assigned a primary zone");
+            }
+            if (zones.findById(zoneId).isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Zone not found");
+            }
         }
         access.changePrimaryZone(actor.getUserId(), userId, assignment.zoneId(), zoneId);
     }
@@ -107,7 +118,7 @@ public class UserAccessService {
             return ChangeResult.LAST_ACTIVE_GLOBAL_ADMIN;
         }
 
-        if (user.getUserRole() == UserRole.FIELD_OFFICER && role != UserRole.FIELD_OFFICER) {
+        if (user.getUserRole() == UserRole.FIELD_OFFICER && (role != UserRole.FIELD_OFFICER || !enabled)) {
             var assignment = requireFieldOfficer(userId);
             access.changePrimaryZone(actor.getUserId(), userId, assignment.zoneId(), null);
         }

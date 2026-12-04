@@ -60,7 +60,7 @@ public class SecurityConfig {
                         .hasRole("GLOBAL_ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/api/users/*/access")
                         .hasRole("GLOBAL_ADMIN")
-                        .requestMatchers(HttpMethod.GET, "/api/users/*/primary-zone")
+                        .requestMatchers(HttpMethod.GET, "/api/users/field-officers", "/api/users/*/primary-zone")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
                         .requestMatchers(HttpMethod.PUT, "/api/users/*/primary-zone")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
