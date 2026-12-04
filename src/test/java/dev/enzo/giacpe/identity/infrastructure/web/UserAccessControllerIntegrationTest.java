@@ -23,6 +23,8 @@ import org.springframework.security.web.context.HttpSessionSecurityContextReposi
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -117,6 +119,47 @@ class UserAccessControllerIntegrationTest {
     }
 
     private record PrimaryZoneChange(UUID actorId, UUID previousZoneId, UUID zoneId) {}
+
+    @Test
+    void shouldListOnlyActiveFieldOfficersWithTheirPrimaryZoneForBothAuthorizedRoles() throws Exception {
+        User admin = createUser(UserRole.GLOBAL_ADMIN);
+        User manager = createUser(UserRole.MANAGER);
+        User assigned = createUser(UserRole.FIELD_OFFICER);
+        User unassigned = createUser(UserRole.FIELD_OFFICER);
+        User inactive = createUser(UserRole.FIELD_OFFICER);
+        MockHttpSession adminSession = login(admin);
+        MockHttpSession managerSession = login(manager);
+        UUID zoneId = createZone();
+        String path = "/api/users/field-officers";
+
+        mockMvc.perform(setPrimaryZone(assigned.getUserId(), zoneId).session(managerSession).with(csrf()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(changeRequest(inactive, UserRole.FIELD_OFFICER, false).session(adminSession).with(csrf()))
+                .andExpect(status().isNoContent());
+
+        JsonMapper json = new JsonMapper();
+        for (MockHttpSession session : List.of(adminSession, managerSession)) {
+            String body = mockMvc.perform(get(path).session(session))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            JsonNode options = json.readTree(body);
+            assertTrue(options.isArray());
+            assertTrue(options.valueStream().anyMatch(json.readTree("""
+                    {"id":"%s","name":"Test User","primaryZoneId":"%s"}
+                    """.formatted(assigned.getUserId(), zoneId))::equals));
+            assertTrue(options.valueStream().anyMatch(json.readTree("""
+                    {"id":"%s","name":"Test User","primaryZoneId":null}
+                    """.formatted(unassigned.getUserId()))::equals));
+            List<String> ids = options.valueStream().map(option -> option.path("id").asString()).toList();
+            assertFalse(ids.contains(inactive.getUserId().toString()));
+            assertFalse(ids.contains(manager.getUserId().toString()));
+            assertFalse(ids.contains(admin.getUserId().toString()));
+        }
+
+        mockMvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(path).session(login(unassigned))).andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/users").session(managerSession)).andExpect(status().isForbidden());
+    }
 
     @Test
     void shouldAssignReplaceAndRemovePrimaryZoneWithAudit() throws Exception {
@@ -313,6 +356,10 @@ class UserAccessControllerIntegrationTest {
         User admin = createUser(UserRole.GLOBAL_ADMIN);
         User officer = createUser(UserRole.FIELD_OFFICER);
         MockHttpSession session = login(admin);
+        UUID officerId = officer.getUserId();
+        UUID zoneId = createZone();
+        mockMvc.perform(setPrimaryZone(officerId, zoneId).session(session).with(csrf()))
+                .andExpect(status().isNoContent());
         User before = users.findById(officer.getUserId()).orElseThrow();
 
         mockMvc.perform(changeRequest(officer, UserRole.FIELD_OFFICER, false).session(session).with(csrf()))
@@ -327,7 +374,14 @@ class UserAccessControllerIntegrationTest {
         assertEquals(officer.getEmail(), afterRetry.getEmail());
         assertEquals(before.getCreatedAt(), afterRetry.getCreatedAt());
         assertEquals(deactivated.getUpdatedAt(), afterRetry.getUpdatedAt());
-        assertEquals(List.of("USER_DEACTIVATED"), auditTypes(officer));
+        mockMvc.perform(setPrimaryZone(officerId, zoneId).session(session).with(csrf()))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get(PRIMARY_ZONE_PATH, officerId).session(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.zoneId").isEmpty());
+        assertEquals(List.of("USER_PRIMARY_ZONE_CHANGED", "USER_PRIMARY_ZONE_CHANGED", "USER_DEACTIVATED"),
+                auditTypes(officer));
+        assertEquals(List.of(new PrimaryZoneChange(admin.getUserId(), null, zoneId),
+                new PrimaryZoneChange(admin.getUserId(), zoneId, null)), primaryZoneChanges(officerId));
     }
 
     @Test
