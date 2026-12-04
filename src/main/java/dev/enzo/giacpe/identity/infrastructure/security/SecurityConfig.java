@@ -1,6 +1,7 @@
 package dev.enzo.giacpe.identity.infrastructure.security;
 
 import dev.enzo.giacpe.identity.domain.repository.UserRepository;
+import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -40,6 +41,7 @@ public class SecurityConfig {
 
         http
                 .authorizeHttpRequests(auth -> auth
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(
                                 "/actuator/health",
                                 "/api/auth/csrf",
@@ -58,6 +60,12 @@ public class SecurityConfig {
                         .hasRole("GLOBAL_ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/api/users/*/access")
                         .hasRole("GLOBAL_ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/users/*/primary-zone")
+                        .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
+                        .requestMatchers(HttpMethod.PUT, "/api/users/*/primary-zone")
+                        .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
+                        .requestMatchers(HttpMethod.DELETE, "/api/users/*/primary-zone")
+                        .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
                         .requestMatchers(HttpMethod.GET, "/api/zones", "/api/zones/*", "/api/cameras", "/api/cameras/*")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
                         .requestMatchers(HttpMethod.POST, "/api/zones", "/api/cameras")
