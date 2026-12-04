@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Types;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -43,11 +44,26 @@ public class UserAccessRepository {
                 .single();
     }
 
+    public List<FieldOfficerOption> findActiveFieldOfficers() {
+        return jdbc.sql("""
+                SELECT id, name, primary_zone_id
+                FROM users
+                WHERE role = 'FIELD_OFFICER' AND activation_status = 'ACTIVATED' AND enabled
+                ORDER BY name, id
+                """)
+                .query((row, index) -> new FieldOfficerOption(row.getObject("id", UUID.class),
+                        row.getString("name"), row.getObject("primary_zone_id", UUID.class)))
+                .list();
+    }
+
+    public record FieldOfficerOption(UUID id, String name, UUID primaryZoneId) {}
+
     public Optional<PrimaryZone> findPrimaryZone(UUID userId) {
-        return jdbc.sql("SELECT role, primary_zone_id FROM users WHERE id = :id")
+        return jdbc.sql("SELECT role, primary_zone_id, activation_status, enabled FROM users WHERE id = :id")
                 .param("id", userId)
                 .query((row, index) -> new PrimaryZone(UserRole.valueOf(row.getString("role")),
-                        row.getObject("primary_zone_id", UUID.class)))
+                        row.getObject("primary_zone_id", UUID.class),
+                        row.getBoolean("enabled") && "ACTIVATED".equals(row.getString("activation_status"))))
                 .optional();
     }
 
@@ -76,7 +92,7 @@ public class UserAccessRepository {
                 .update();
     }
 
-    public record PrimaryZone(UserRole role, UUID zoneId) {}
+    public record PrimaryZone(UserRole role, UUID zoneId, boolean active) {}
 
     public void appendAuditEvent(String eventType, UUID actorId, User before, User requested) {
         jdbc.sql("""
