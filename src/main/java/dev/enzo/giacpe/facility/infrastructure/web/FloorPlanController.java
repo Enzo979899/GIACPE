@@ -40,12 +40,14 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @RestController
 @RequestMapping("/api")
 public class FloorPlanController {
 
     private static final long MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+    private static final long MAX_IMAGE_PIXELS = 25_000_000;
 
     private final FloorPlanService plans;
 
@@ -160,11 +162,20 @@ public class FloorPlanController {
                     default -> throw unsupportedImage();
                 };
                 reader.setInput(input, true, true);
-                reader.getWidth(0);
-                reader.getHeight(0);
+                long pixels = (long) reader.getWidth(0) * reader.getHeight(0);
+                if (pixels > MAX_IMAGE_PIXELS) {
+                    throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "The image exceeds 25 megapixels");
+                }
+                // The JPEG reader may return a partial image and report truncation as a warning.
+                var decodeWarning = new AtomicBoolean();
+                reader.addIIOReadWarningListener((source, warning) -> decodeWarning.set(true));
+                reader.read(0).flush();
+                if (decodeWarning.get()) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The image could not be decoded cleanly");
+                }
                 return new Image(type, bytes);
             } catch (IOException exception) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The image header is invalid", exception);
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The image could not be decoded", exception);
             } finally {
                 reader.dispose();
             }
