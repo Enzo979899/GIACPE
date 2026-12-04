@@ -24,6 +24,7 @@ import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -80,6 +81,19 @@ class FloorPlanControllerIntegrationTest {
         publish(admin, floor, draft).andExpect(status().isOk()).andExpect(jsonPath("$.planId").value(draft.toString()));
         mockMvc.perform(get(PLANS + "/{id}", current).session(admin))
                 .andExpect(jsonPath("$.plan.floorId").isEmpty());
+    }
+
+    @Test
+    void rejectsTruncatedPngWithReadableDimensionsBeforePersistingIt() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        String name = "Truncated PNG " + UUID.randomUUID();
+        byte[] header = Arrays.copyOf(sampleImage(), 33);
+        var image = new MockMultipartFile("image", "truncated.png", MediaType.IMAGE_PNG_VALUE, header);
+
+        mockMvc.perform(multipart(PLANS).file(image).param("name", name).session(admin).with(csrf()))
+                .andExpect(status().isBadRequest());
+        assertEquals(0, jdbc.sql("SELECT count(*) FROM floor_plans WHERE name = :name")
+                .param("name", name).query(Integer.class).single());
     }
 
     @Test
