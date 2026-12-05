@@ -9,9 +9,9 @@ import dev.enzo.giacpe.identity.domain.model.UserRole;
 import dev.enzo.giacpe.identity.domain.repository.UserRepository;
 import dev.enzo.giacpe.shared.application.ApplicationException;
 import dev.enzo.giacpe.shared.application.ApplicationException.Kind;
+import dev.enzo.giacpe.shared.application.CurrentActor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,13 +29,15 @@ public class UserAccessService {
     private final UserAccessRepository access;
     private final UserSessionRevocation sessions;
     private final ZoneLookup zones;
+    private final CurrentActor currentActor;
 
     public UserAccessService(UserRepository users, UserAccessRepository access,
-                             UserSessionRevocation sessions, ZoneLookup zones) {
+                             UserSessionRevocation sessions, ZoneLookup zones, CurrentActor currentActor) {
         this.users = users;
         this.access = access;
         this.sessions = sessions;
         this.zones = zones;
+        this.currentActor = currentActor;
     }
 
     @PreAuthorize("hasRole('GLOBAL_ADMIN')")
@@ -61,7 +63,7 @@ public class UserAccessService {
     public void changePrimaryZone(UUID userId, UUID zoneId) {
         access.lockAccessChanges();
 
-        String actorEmail = SecurityContextHolder.getContext().getAuthentication().getName();
+        String actorEmail = currentActor.name();
         User actor = users.findByEmail(actorEmail)
                 .filter(user -> user.isActiveGlobalAdmin() || (user.getUserRole() == UserRole.MANAGER
                         && user.getActivationStatus() == ActivationStatus.ACTIVATED && user.isEnabled()))
@@ -93,7 +95,7 @@ public class UserAccessService {
     public ChangeResult changeAccess(UUID userId, UserRole role, boolean enabled) {
         access.lockAccessChanges();
 
-        String actorEmail = SecurityContextHolder.getContext().getAuthentication().getName();
+        String actorEmail = currentActor.name();
         User actor = users.findByEmail(actorEmail)
                 .filter(User::isActiveGlobalAdmin)
                 .orElseThrow(() -> new AccessDeniedException("An active global administrator is required"));
