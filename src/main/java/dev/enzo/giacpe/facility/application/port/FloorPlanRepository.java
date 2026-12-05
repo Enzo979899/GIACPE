@@ -1,5 +1,7 @@
 package dev.enzo.giacpe.facility.application.port;
 
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorEvent;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.PlanEvent;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Floor;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Image;
@@ -50,9 +52,9 @@ public interface FloorPlanRepository {
 
     void removePosition(UUID planId, Target target, UUID targetId);
 
-    void auditFloor(String event, UUID actorId, UUID floorId, String details);
+    void auditFloor(UUID actorId, UUID floorId, FloorEvent event);
 
-    void auditPlan(String event, UUID actorId, UUID planId, String details);
+    void auditPlan(UUID actorId, UUID planId, PlanEvent event);
 
     enum TargetStatus {
         ACTIVE,
