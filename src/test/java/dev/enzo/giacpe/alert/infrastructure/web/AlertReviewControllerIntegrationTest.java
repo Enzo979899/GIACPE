@@ -1,0 +1,347 @@
+package dev.enzo.giacpe.alert.infrastructure.web;
+
+import dev.enzo.giacpe.TestcontainersConfiguration;
+import dev.enzo.giacpe.alert.application.port.AlertReviewRepository;
+import dev.enzo.giacpe.alert.domain.model.Incident;
+import dev.enzo.giacpe.identity.domain.model.ActivationStatus;
+import dev.enzo.giacpe.identity.domain.model.User;
+import dev.enzo.giacpe.identity.domain.model.UserRole;
+import dev.enzo.giacpe.identity.domain.repository.UserRepository;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static org.hamcrest.Matchers.containsString;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Import(TestcontainersConfiguration.class)
+class AlertReviewControllerIntegrationTest {
+
+    private static final String ALERTS = "/api/alerts";
+    private static final String PASSWORD = "SecurePassword123!";
+
+    @Autowired private MockMvc mvc;
+    @Autowired private JdbcClient jdbc;
+    @Autowired private UserRepository users;
+    @Autowired private PasswordEncoder passwords;
+    @MockitoSpyBean private AlertReviewRepository reviews;
+
+    private final UUID zoneId = UUID.randomUUID();
+    private final UUID cameraId = UUID.randomUUID();
+    private final List<UUID> alerts = new ArrayList<>();
+    private final List<UUID> reviewers = new ArrayList<>();
+
+    @BeforeEach
+    void createOrigin() {
+        jdbc.sql("INSERT INTO zones (id, name, status) VALUES (:id, 'North', 'ACTIVE')")
+                .param("id", zoneId).update();
+        jdbc.sql("""
+                INSERT INTO cameras (id, technical_reference, status, zone_id)
+                VALUES (:id, :reference, 'ACTIVE', :zone)
+                """).param("id", cameraId).param("reference", cameraId.toString()).param("zone", zoneId).update();
+    }
+
+    @AfterEach
+    void cleanUp() {
+        for (UUID alert : alerts) {
+            jdbc.sql("""
+                    DELETE FROM audit_events WHERE subject_alert_id = :id
+                    OR subject_incident_id IN (SELECT id FROM incidents WHERE alert_id = :id)
+                    """).param("id", alert).update();
+            jdbc.sql("DELETE FROM alert_history WHERE alert_id = :id").param("id", alert).update();
+            // The incident and the confirmed alert must disappear together.
+            jdbc.sql("""
+                    WITH deleted_incident AS (DELETE FROM incidents WHERE alert_id = :id)
+                    DELETE FROM alerts WHERE id = :id
+                    """).param("id", alert).update();
+        }
+        jdbc.sql("DELETE FROM cameras WHERE id = :id").param("id", cameraId).update();
+        jdbc.sql("DELETE FROM zones WHERE id = :id").param("id", zoneId).update();
+        for (UUID reviewer : reviewers) {
+            jdbc.sql("DELETE FROM users WHERE id = :id").param("id", reviewer).update();
+        }
+    }
+
+    @Test
+    void centralCanReviewPendingAlertAfterTrackingEndsAndFieldOfficersCannotReview() throws Exception {
+        UUID id = pending(true);
+        history(id, "Tracking interrupted");
+        MockHttpSession manager = login(UserRole.MANAGER);
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        MockHttpSession officer = login(UserRole.FIELD_OFFICER);
+
+        mvc.perform(get(ALERTS).session(manager))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(id.toString()))
+                .andExpect(jsonPath("$[0].status").value("PENDING"));
+        mvc.perform(get(ALERTS + "/{id}", id).session(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.alert.cameraId").value(cameraId.toString()))
+                .andExpect(jsonPath("$.alert.zoneId").value(zoneId.toString()))
+                .andExpect(jsonPath("$.alert.maxPriority").value("HIGH"))
+                .andExpect(jsonPath("$.alert.evidenceAvailable").value(true))
+                .andExpect(jsonPath("$.history[0].description").value("Tracking interrupted"));
+        mvc.perform(get(ALERTS + "/{id}", UUID.randomUUID()).session(admin)).andExpect(status().isNotFound());
+        mvc.perform(get(ALERTS)).andExpect(status().isUnauthorized());
+        mvc.perform(get(ALERTS).session(officer)).andExpect(status().isForbidden());
+        mvc.perform(get(ALERTS + "/{id}", id).session(officer)).andExpect(status().isForbidden());
+        mvc.perform(post(ALERTS + "/{id}/confirmation", id).session(officer).with(csrf()))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(ALERTS + "/{id}/discard", id).session(officer).with(csrf()))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(ALERTS).session(admin).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(post("/api/incidents").session(admin).with(csrf())).andExpect(status().isForbidden());
+        assertEquals("PENDING", alertStatus(id));
+    }
+
+    @Test
+    void confirmPreservesHistoricalOriginAndAuditsTheOpenIncident() throws Exception {
+        UUID id = pending(true);
+        MockHttpSession manager = login(UserRole.MANAGER);
+        UUID managerId = reviewers.getFirst();
+        jdbc.sql("UPDATE cameras SET zone_id = NULL, status = 'INACTIVE' WHERE id = :id")
+                .param("id", cameraId).update();
+
+        mvc.perform(post(ALERTS + "/{id}/confirmation", id).session(manager).with(csrf()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.alertId").value(id.toString()))
+                .andExpect(jsonPath("$.cameraId").value(cameraId.toString()))
+                .andExpect(jsonPath("$.zoneId").value(zoneId.toString()))
+                .andExpect(jsonPath("$.maxPriority").value("HIGH"))
+                .andExpect(jsonPath("$.status").value("OPEN"));
+        mvc.perform(get(ALERTS).session(manager)).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(post(ALERTS + "/{id}/confirmation", id).session(manager).with(csrf()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(containsString("CONFIRMED")));
+        assertEquals("CONFIRMED", alertStatus(id));
+        assertEquals(1, incidentCount(id));
+        assertEquals(1, decisionCount(id));
+        assertEquals(1, jdbc.sql("""
+                SELECT count(*) FROM audit_events JOIN incidents ON incidents.id = subject_incident_id
+                WHERE alert_id = :id AND actor_user_id = :actor AND event_type = 'INCIDENT_OPENED'
+                    AND occurred_at IS NOT NULL AND incidents.status = 'OPEN'
+                """).param("id", id).param("actor", managerId).query(Integer.class).single());
+    }
+
+    @Test
+    void bothDecisionsRequireJustificationWhenNoEvidenceIsAvailable() throws Exception {
+        UUID confirmed = pending(false);
+        UUID discarded = pending(false);
+        history(discarded, "Detection ended");
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        UUID adminId = reviewers.getFirst();
+
+        mvc.perform(post(ALERTS + "/{id}/confirmation", confirmed).session(admin).with(csrf()))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(ALERTS + "/{id}/discard", discarded).session(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"justification\":\"  \"}"))
+                .andExpect(status().isBadRequest());
+        for (UUID id : List.of(confirmed, discarded)) {
+            assertEquals("PENDING", alertStatus(id));
+            assertEquals(0, decisionCount(id));
+            assertEquals(0, incidentCount(id));
+        }
+
+        mvc.perform(post(ALERTS + "/{id}/confirmation", confirmed).session(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"justification\":\"  Seen live  \"}"))
+                .andExpect(status().isCreated());
+        mvc.perform(post(ALERTS + "/{id}/discard", discarded).session(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"justification\":\"  False alarm  \"}"))
+                .andExpect(status().isNoContent());
+        mvc.perform(post(ALERTS + "/{id}/confirmation", discarded).session(admin).with(csrf()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(containsString("DISCARDED")));
+        mvc.perform(get(ALERTS + "/{id}", discarded).session(admin))
+                .andExpect(jsonPath("$.history[0].description").value("Detection ended"));
+        assertEquals("DISCARDED", alertStatus(discarded));
+        assertEquals(0, incidentCount(discarded));
+        assertDecisionAudit(confirmed, adminId, "ALERT_CONFIRMED", "Seen live");
+        assertDecisionAudit(discarded, adminId, "ALERT_DISCARDED", "False alarm");
+    }
+
+    @Test
+    void discardWithEvidencePreservesItsAvailability() throws Exception {
+        UUID id = pending(true);
+        MockHttpSession manager = login(UserRole.MANAGER);
+        mvc.perform(post(ALERTS + "/{id}/discard", id).session(manager).with(csrf()))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(ALERTS + "/{id}", id).session(manager))
+                .andExpect(jsonPath("$.alert.evidenceAvailable").value(true));
+        assertEquals(0, incidentCount(id));
+    }
+
+    @Test
+    void concurrentConfirmationsApplyExactlyOnce() throws Exception {
+        assertConcurrentDecisions("confirmation");
+    }
+
+    @Test
+    void concurrentOppositeDecisionsApplyExactlyOnce() throws Exception {
+        assertConcurrentDecisions("discard");
+    }
+
+    @Test
+    void databaseRejectsAnUnpairedConfirmationAndIncidentsWithoutAUniqueConfirmation() throws Exception {
+        UUID id = pending(true);
+        assertThrows(DataIntegrityViolationException.class, () ->
+                jdbc.sql("UPDATE alerts SET status = 'CONFIRMED' WHERE id = :id").param("id", id).update());
+        assertEquals("PENDING", alertStatus(id));
+        assertThrows(DataIntegrityViolationException.class, () -> insertIncident(id));
+
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        mvc.perform(post(ALERTS + "/{id}/confirmation", id).session(admin).with(csrf()))
+                .andExpect(status().isCreated());
+        assertThrows(DataIntegrityViolationException.class, () -> insertIncident(id));
+        assertEquals(1, incidentCount(id));
+    }
+
+    @Test
+    void failureAfterIncidentWriteRollsBackAlertIncidentAndAudits() throws Exception {
+        UUID id = pending(true);
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        doAnswer(invocation -> {
+            invocation.callRealMethod();
+            throw new IllegalStateException("Simulated failure after incident and audit writes");
+        }).when(reviews).openIncident(any(Incident.class), eq(reviewers.getFirst()));
+
+        assertThrows(jakarta.servlet.ServletException.class, () ->
+                mvc.perform(post(ALERTS + "/{id}/confirmation", id).session(admin).with(csrf())));
+        assertEquals("PENDING", alertStatus(id));
+        assertEquals(0, incidentCount(id));
+        assertEquals(0, decisionCount(id));
+
+        assertEquals(0, jdbc.sql("SELECT count(*) FROM audit_events WHERE actor_user_id = :actor")
+                .param("actor", reviewers.getFirst()).query(Integer.class).single());
+    }
+
+    private void assertConcurrentDecisions(String secondAction) throws Exception {
+        UUID id = pending(true);
+        MockHttpSession manager = login(UserRole.MANAGER);
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        CyclicBarrier beforeLock = new CyclicBarrier(2);
+        doAnswer(invocation -> {
+            beforeLock.await(5, TimeUnit.SECONDS);
+            return invocation.callRealMethod();
+        }).when(reviews).lock(id);
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> decision(manager, id, "confirmation"));
+            var second = executor.submit(() -> decision(admin, id, secondAction));
+            MvcResult firstResult = first.get(10, TimeUnit.SECONDS);
+            MvcResult secondResult = second.get(10, TimeUnit.SECONDS);
+            String effectiveStatus = alertStatus(id);
+            boolean confirmed = effectiveStatus.equals("CONFIRMED");
+            assertEquals(confirmed ? "CONFIRMED" : "DISCARDED", effectiveStatus);
+            assertEquals(List.of(confirmed ? 201 : 204, 409),
+                    List.of(firstResult.getResponse().getStatus(), secondResult.getResponse().getStatus())
+                            .stream().sorted().toList());
+            MvcResult conflict = firstResult.getResponse().getStatus() == 409 ? firstResult : secondResult;
+            jsonPath("$.detail").value(containsString(effectiveStatus)).match(conflict);
+            assertEquals(1, decisionCount(id));
+            assertEquals(confirmed ? 1 : 0, incidentCount(id));
+            UUID winner = reviewers.get(firstResult.getResponse().getStatus() == 409 ? 1 : 0);
+            assertEquals(winner, jdbc.sql("""
+                    SELECT actor_user_id FROM audit_events WHERE subject_alert_id = :id
+                    """).param("id", id).query(UUID.class).single());
+        }
+    }
+
+    private MvcResult decision(MockHttpSession session, UUID id, String action) throws Exception {
+        return mvc.perform(post(ALERTS + "/{id}/" + action, id).session(session).with(csrf())).andReturn();
+    }
+
+    private UUID pending(boolean evidenceAvailable) {
+        UUID id = UUID.randomUUID();
+        jdbc.sql("""
+                INSERT INTO alerts (id, camera_id, zone_id, detected_at, detection_type, max_priority, evidence_available)
+                VALUES (:id, :camera, :zone, clock_timestamp(), 'test-detection', 'HIGH', :evidence)
+                """).param("id", id).param("camera", cameraId).param("zone", zoneId)
+                .param("evidence", evidenceAvailable).update();
+        alerts.add(id);
+        return id;
+    }
+
+    private void history(UUID alertId, String description) {
+        jdbc.sql("""
+                INSERT INTO alert_history (alert_id, occurred_at, description)
+                VALUES (:id, clock_timestamp(), :description)
+                """).param("id", alertId).param("description", description).update();
+    }
+
+    private MockHttpSession login(UserRole role) throws Exception {
+        UUID id = UUID.randomUUID();
+        Instant now = Instant.now();
+        User user = users.save(new User(id, "Test reviewer", id + "@example.com", passwords.encode(PASSWORD),
+                role, ActivationStatus.ACTIVATED, true, now, now));
+        reviewers.add(id);
+        return (MockHttpSession) mvc.perform(post("/api/auth/login").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email":"%s","password":"%s"}
+                                """.formatted(user.getEmail(), PASSWORD)))
+                .andExpect(status().isOk()).andReturn().getRequest().getSession(false);
+    }
+
+    private String alertStatus(UUID id) {
+        return jdbc.sql("SELECT status FROM alerts WHERE id = :id").param("id", id).query(String.class).single();
+    }
+
+    private void insertIncident(UUID alertId) {
+        jdbc.sql("""
+                INSERT INTO incidents (id, alert_id, camera_id, zone_id, max_priority, status)
+                VALUES (:id, :alert, :camera, :zone, 'HIGH', 'OPEN')
+                """).param("id", UUID.randomUUID()).param("alert", alertId).param("camera", cameraId)
+                .param("zone", zoneId).update();
+    }
+
+    private int incidentCount(UUID id) {
+        return jdbc.sql("SELECT count(*) FROM incidents WHERE alert_id = :id")
+                .param("id", id).query(Integer.class).single();
+    }
+
+    private int decisionCount(UUID id) {
+        return jdbc.sql("SELECT count(*) FROM audit_events WHERE subject_alert_id = :id")
+                .param("id", id).query(Integer.class).single();
+    }
+
+    private void assertDecisionAudit(UUID id, UUID reviewer, String event, String reason) {
+        assertEquals(1, jdbc.sql("""
+                SELECT count(*) FROM audit_events WHERE subject_alert_id = :id AND actor_user_id = :actor
+                    AND event_type = :event AND occurred_at IS NOT NULL
+                    AND details->>'evidenceAvailable' = 'false' AND details->>'justification' = :reason
+                """).param("id", id).param("actor", reviewer).param("event", event).param("reason", reason)
+                .query(Integer.class).single());
+    }
+}
