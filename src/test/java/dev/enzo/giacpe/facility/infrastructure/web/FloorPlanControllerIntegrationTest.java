@@ -81,6 +81,12 @@ class FloorPlanControllerIntegrationTest {
         publish(admin, floor, draft).andExpect(status().isOk()).andExpect(jsonPath("$.planId").value(draft.toString()));
         mockMvc.perform(get(PLANS + "/{id}", current).session(admin))
                 .andExpect(jsonPath("$.plan.floorId").isEmpty());
+        assertEquals(1, jdbc.sql("""
+                SELECT count(*) FROM audit_events
+                WHERE subject_floor_id = :id AND event_type = 'FLOOR_PLAN_PUBLISHED'
+                  AND details = jsonb_build_object(
+                    'previousPlanId', NULL, 'planId', CAST(:planId AS uuid), 'positionsReviewed', TRUE)
+                """).param("id", floor).param("planId", current).query(Integer.class).single());
     }
 
     @Test
@@ -159,6 +165,13 @@ class FloorPlanControllerIntegrationTest {
                 SELECT count(*) FROM audit_events
                 WHERE subject_floor_plan_id = :id AND event_type = 'FLOOR_PLAN_POSITION_CHANGED'
                 """).param("id", current).query(Integer.class).single());
+        assertEquals(1, jdbc.sql("""
+                SELECT count(*) FROM audit_events
+                WHERE subject_floor_plan_id = :id AND event_type = 'FLOOR_PLAN_POSITION_CHANGED'
+                  AND details = jsonb_build_object(
+                    'target', 'CAMERA', 'targetId', CAST(:cameraId AS uuid),
+                    'previous', NULL, 'position', jsonb_build_object('x', 0.25, 'y', 0.75))
+                """).param("id", current).param("cameraId", camera).query(Integer.class).single());
     }
 
     private UUID floor(MockHttpSession admin) throws Exception {
