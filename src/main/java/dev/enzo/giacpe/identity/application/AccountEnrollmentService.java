@@ -7,7 +7,6 @@ import dev.enzo.giacpe.identity.domain.model.UserRole;
 import dev.enzo.giacpe.identity.domain.repository.UserRepository;
 import dev.enzo.giacpe.shared.application.ApplicationException;
 import dev.enzo.giacpe.shared.application.ApplicationException.Kind;
-import dev.enzo.giacpe.shared.application.CurrentActor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -30,16 +29,17 @@ public class AccountEnrollmentService {
     private final UserRepository users;
     private final AccountEnrollmentRepository enrollment;
     private final PasswordEncoder passwordEncoder;
-    private final CurrentActor currentActor;
+    private final ActiveGlobalAdministratorLookup administrators;
     private final SecureRandom random = new SecureRandom();
 
     public AccountEnrollmentService(UserRepository users,
                                     AccountEnrollmentRepository enrollment,
-                                    PasswordEncoder passwordEncoder, CurrentActor currentActor) {
+                                    PasswordEncoder passwordEncoder,
+                                    ActiveGlobalAdministratorLookup administrators) {
         this.users = users;
         this.enrollment = enrollment;
         this.passwordEncoder = passwordEncoder;
-        this.currentActor = currentActor;
+        this.administrators = administrators;
     }
 
     @PreAuthorize("hasRole('GLOBAL_ADMIN')")
@@ -99,13 +99,7 @@ public class AccountEnrollmentService {
     }
 
     private UUID currentGlobalAdminId() {
-        String email = currentActor.name();
-
-        return users.findByEmail(email)
-                .filter(user -> user.isEnabled()
-                        && user.getActivationStatus() == ActivationStatus.ACTIVATED
-                        && user.getUserRole() == UserRole.GLOBAL_ADMIN)
-                .map(User::getUserId)
+        return administrators.currentId()
                 .orElseThrow(() -> new ApplicationException(Kind.FORBIDDEN, null));
     }
 
