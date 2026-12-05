@@ -1,5 +1,13 @@
 package dev.enzo.giacpe.facility.application;
 
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.Coordinates;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorArchived;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorCreated;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorPlanDisabled;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorPlanPublished;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.PlanArchived;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.PlanCreated;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.PositionChanged;
 import dev.enzo.giacpe.facility.application.port.FloorPlanRepository;
 import dev.enzo.giacpe.facility.application.port.FloorPlanRepository.TargetStatus;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Floor;
@@ -65,7 +73,7 @@ public class FloorPlanService {
         UUID actorId = administrator.currentId();
         Floor floor = new Floor(UUID.randomUUID(), name.strip(), null, false);
         repository.insertFloor(floor.id(), floor.name());
-        repository.auditFloor("FLOOR_CREATED", actorId, floor.id(), "{}");
+        repository.auditFloor(actorId, floor.id(), new FloorCreated());
         return floor;
     }
 
@@ -73,7 +81,7 @@ public class FloorPlanService {
         UUID actorId = administrator.currentId();
         FloorPlan plan = new FloorPlan(UUID.randomUUID(), name.strip(), null, false);
         repository.insertPlan(plan.id(), plan.name(), image);
-        repository.auditPlan("FLOOR_PLAN_CREATED", actorId, plan.id(), "{}");
+        repository.auditPlan(actorId, plan.id(), new PlanCreated());
         return plan;
     }
 
@@ -99,10 +107,7 @@ public class FloorPlanService {
         }
         Floor published = new Floor(floorId, floor.name(), planId, true);
         repository.updateFloor(published);
-        repository.auditFloor("FLOOR_PLAN_PUBLISHED", actorId, floorId,
-                """
-                {"previousPlanId":%s,"planId":"%s","positionsReviewed":%s}
-                """.formatted(jsonId(floor.planId()), planId, positionsReviewed));
+        repository.auditFloor(actorId, floorId, new FloorPlanPublished(floor.planId(), planId, positionsReviewed));
         return published;
     }
 
@@ -111,8 +116,7 @@ public class FloorPlanService {
         Floor floor = requireFloor(floorId);
         if (floor.enabled()) {
             repository.updateFloor(new Floor(floorId, floor.name(), floor.planId(), false));
-            repository.auditFloor("FLOOR_PLAN_DISABLED", actorId, floorId,
-                    "{\"planId\":%s}".formatted(jsonId(floor.planId())));
+            repository.auditFloor(actorId, floorId, new FloorPlanDisabled(floor.planId()));
         }
     }
 
@@ -123,8 +127,7 @@ public class FloorPlanService {
             throw conflict("Disable the plan or deactivate its zones before archiving the floor");
         }
         repository.archiveFloor(floorId);
-        repository.auditFloor("FLOOR_ARCHIVED", actorId, floorId,
-                "{\"previousPlanId\":%s}".formatted(jsonId(floor.planId())));
+        repository.auditFloor(actorId, floorId, new FloorArchived(floor.planId()));
     }
 
     public void archivePlan(UUID planId) {
@@ -138,8 +141,7 @@ public class FloorPlanService {
             repository.updateFloor(new Floor(floor.id(), floor.name(), null, false));
         }
         repository.archivePlan(planId);
-        repository.auditPlan("FLOOR_PLAN_ARCHIVED", actorId, planId,
-                "{\"previousFloorId\":%s}".formatted(jsonId(plan.floorId())));
+        repository.auditPlan(actorId, planId, new PlanArchived(plan.floorId()));
     }
 
     public Position savePosition(UUID planId, Target target, Position position) {
@@ -192,9 +194,8 @@ public class FloorPlanService {
 
     private void auditPosition(UUID actorId, UUID planId, Target target, UUID targetId,
                                Position previous, Position current) {
-        repository.auditPlan("FLOOR_PLAN_POSITION_CHANGED", actorId, planId, """
-                {"target":"%s","targetId":"%s","previous":%s,"position":%s}
-                """.formatted(target, targetId, jsonPosition(previous), jsonPosition(current)));
+        repository.auditPlan(actorId, planId, new PositionChanged(
+                target, targetId, coordinates(previous), coordinates(current)));
     }
 
     private static boolean samePosition(Position previous, Position requested) {
@@ -202,12 +203,8 @@ public class FloorPlanService {
                 && previous.y().compareTo(requested.y()) == 0;
     }
 
-    private static String jsonPosition(Position position) {
-        return position == null ? "null" : "{\"x\":%s,\"y\":%s}".formatted(position.x(), position.y());
-    }
-
-    private static String jsonId(UUID id) {
-        return id == null ? "null" : "\"" + id + "\"";
+    private static Coordinates coordinates(Position position) {
+        return position == null ? null : new Coordinates(position.x(), position.y());
     }
 
     private static ApplicationException conflict(String reason) {
