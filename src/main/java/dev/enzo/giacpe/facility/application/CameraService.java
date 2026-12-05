@@ -1,12 +1,12 @@
 package dev.enzo.giacpe.facility.application;
 
+import dev.enzo.giacpe.facility.application.port.CameraRepository;
+import dev.enzo.giacpe.facility.application.port.CameraRepository.DuplicateTechnicalReferenceException;
+import dev.enzo.giacpe.facility.application.port.ZoneRepository;
 import dev.enzo.giacpe.facility.domain.model.Camera;
 import dev.enzo.giacpe.facility.domain.model.CameraStatus;
 import dev.enzo.giacpe.facility.domain.model.Zone;
 import dev.enzo.giacpe.facility.domain.model.ZoneStatus;
-import dev.enzo.giacpe.facility.infrastructure.persistence.CameraRepository;
-import dev.enzo.giacpe.facility.infrastructure.persistence.ZoneRepository;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -50,7 +50,7 @@ public class CameraService {
         validateZone(camera);
         try {
             cameras.insert(camera);
-        } catch (DuplicateKeyException exception) {
+        } catch (DuplicateTechnicalReferenceException exception) {
             throw duplicateReference(exception);
         }
         cameras.appendAuditEvent("CAMERA_CREATED", actorId, null, camera);
@@ -71,7 +71,7 @@ public class CameraService {
         validateZone(after);
         try {
             cameras.update(after);
-        } catch (DuplicateKeyException exception) {
+        } catch (DuplicateTechnicalReferenceException exception) {
             throw duplicateReference(exception);
         }
 
@@ -99,7 +99,7 @@ public class CameraService {
         }
     }
 
-    private ResponseStatusException duplicateReference(DuplicateKeyException cause) {
+    private ResponseStatusException duplicateReference(DuplicateTechnicalReferenceException cause) {
         return new ResponseStatusException(HttpStatus.CONFLICT, "Camera technical reference already exists", cause);
     }
 }
