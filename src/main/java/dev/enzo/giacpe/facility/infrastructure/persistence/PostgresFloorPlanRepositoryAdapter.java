@@ -1,5 +1,14 @@
 package dev.enzo.giacpe.facility.infrastructure.persistence;
 
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorArchived;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorCreated;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorEvent;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorPlanDisabled;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorPlanPublished;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.PlanArchived;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.PlanCreated;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.PlanEvent;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.PositionChanged;
 import dev.enzo.giacpe.facility.application.port.FloorPlanRepository;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Floor;
@@ -8,6 +17,7 @@ import dev.enzo.giacpe.facility.domain.model.FloorPlan.Position;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Target;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.sql.Types;
 import java.util.List;
@@ -27,9 +37,11 @@ public class PostgresFloorPlanRepositoryAdapter implements FloorPlanRepository {
             """;
 
     private final JdbcClient jdbc;
+    private final JsonMapper json;
 
-    public PostgresFloorPlanRepositoryAdapter(JdbcClient jdbc) {
+    public PostgresFloorPlanRepositoryAdapter(JdbcClient jdbc, JsonMapper json) {
         this.jdbc = jdbc;
+        this.json = json;
     }
 
     @Override
@@ -177,13 +189,24 @@ public class PostgresFloorPlanRepositoryAdapter implements FloorPlanRepository {
     }
 
     @Override
-    public void auditFloor(String event, UUID actorId, UUID floorId, String details) {
-        audit("subject_floor_id", event, actorId, floorId, details);
+    public void auditFloor(UUID actorId, UUID floorId, FloorEvent event) {
+        String eventType = switch (event) {
+            case FloorCreated ignored -> "FLOOR_CREATED";
+            case FloorPlanPublished ignored -> "FLOOR_PLAN_PUBLISHED";
+            case FloorPlanDisabled ignored -> "FLOOR_PLAN_DISABLED";
+            case FloorArchived ignored -> "FLOOR_ARCHIVED";
+        };
+        audit("subject_floor_id", eventType, actorId, floorId, json.writeValueAsString(event));
     }
 
     @Override
-    public void auditPlan(String event, UUID actorId, UUID planId, String details) {
-        audit("subject_floor_plan_id", event, actorId, planId, details);
+    public void auditPlan(UUID actorId, UUID planId, PlanEvent event) {
+        String eventType = switch (event) {
+            case PlanCreated ignored -> "FLOOR_PLAN_CREATED";
+            case PlanArchived ignored -> "FLOOR_PLAN_ARCHIVED";
+            case PositionChanged ignored -> "FLOOR_PLAN_POSITION_CHANGED";
+        };
+        audit("subject_floor_plan_id", eventType, actorId, planId, json.writeValueAsString(event));
     }
 
     private void audit(String column, String event, UUID actorId, UUID subjectId, String details) {
