@@ -38,7 +38,7 @@ public interface FloorPlanRepository {
 
     Optional<Position> position(UUID planId, Target target, UUID targetId);
 
-    Optional<Boolean> lockTarget(UUID targetId, Target target);
+    Optional<TargetStatus> lockTarget(UUID targetId, Target target);
 
     boolean hasActiveTargets(UUID planId, Target target);
 
@@ -53,4 +53,9 @@ public interface FloorPlanRepository {
     void auditFloor(String event, UUID actorId, UUID floorId, String details);
 
     void auditPlan(String event, UUID actorId, UUID planId, String details);
+
+    enum TargetStatus {
+        ACTIVE,
+        INACTIVE
+    }
 }
