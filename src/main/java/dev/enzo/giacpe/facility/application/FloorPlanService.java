@@ -1,17 +1,18 @@
 package dev.enzo.giacpe.facility.application;
 
 import dev.enzo.giacpe.facility.application.port.FloorPlanRepository;
+import dev.enzo.giacpe.facility.application.port.FloorPlanRepository.TargetStatus;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Floor;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Image;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Position;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Target;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan;
-import org.springframework.http.HttpStatus;
+import dev.enzo.giacpe.shared.application.ApplicationException;
+import dev.enzo.giacpe.shared.application.ApplicationException.Kind;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.UUID;
@@ -164,7 +165,7 @@ public class FloorPlanService {
         if (previous.isEmpty()) {
             return;
         }
-        if (plan.enabled() && (target == Target.CAMERA || requireTarget(target, targetId))) {
+        if (plan.enabled() && (target == Target.CAMERA || requireTarget(target, targetId) == TargetStatus.ACTIVE)) {
             throw conflict("Disable the plan before removing a camera or an active zone");
         }
         repository.removePosition(planId, target, targetId);
@@ -185,7 +186,7 @@ public class FloorPlanService {
         return repository.plan(id).orElseThrow(() -> notFound("Plan"));
     }
 
-    private boolean requireTarget(Target target, UUID id) {
+    private TargetStatus requireTarget(Target target, UUID id) {
         return repository.lockTarget(id, target).orElseThrow(() -> notFound("Camera or zone"));
     }
 
@@ -209,12 +210,12 @@ public class FloorPlanService {
         return id == null ? "null" : "\"" + id + "\"";
     }
 
-    private static ResponseStatusException conflict(String reason) {
-        return new ResponseStatusException(HttpStatus.CONFLICT, reason);
+    private static ApplicationException conflict(String reason) {
+        return new ApplicationException(Kind.CONFLICT, reason);
     }
 
-    private static ResponseStatusException notFound(String resource) {
-        return new ResponseStatusException(HttpStatus.NOT_FOUND, resource + " not found");
+    private static ApplicationException notFound(String resource) {
+        return new ApplicationException(Kind.NOT_FOUND, resource + " not found");
     }
 
     public record PlanDetails(FloorPlan plan, List<Position> cameras, List<Position> zones) {}
