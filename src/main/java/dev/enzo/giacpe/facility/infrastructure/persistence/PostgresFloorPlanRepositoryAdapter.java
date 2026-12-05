@@ -122,9 +122,9 @@ public class PostgresFloorPlanRepositoryAdapter implements FloorPlanRepository {
     }
 
     @Override
-    public Optional<Boolean> lockTarget(UUID targetId, Target target) {
+    public Optional<TargetStatus> lockTarget(UUID targetId, Target target) {
         return jdbc.sql("SELECT status FROM " + targetTable(target) + " WHERE id = :id FOR SHARE")
-                .param("id", targetId).query(String.class).optional().map("ACTIVE"::equals);
+                .param("id", targetId).query(String.class).optional().map(TargetStatus::valueOf);
     }
 
     @Override
@@ -133,7 +133,7 @@ public class PostgresFloorPlanRepositoryAdapter implements FloorPlanRepository {
                 SELECT t.status FROM %s t JOIN floor_plan_positions p ON p.%s = t.id
                 WHERE p.plan_id = :planId ORDER BY t.id FOR SHARE OF t
                 """.formatted(targetTable(target), targetColumn(target));
-        return jdbc.sql(sql).param("planId", planId).query(String.class).list().contains("ACTIVE");
+        return jdbc.sql(sql).param("planId", planId).query(String.class).list().contains(TargetStatus.ACTIVE.name());
     }
 
     @Override
