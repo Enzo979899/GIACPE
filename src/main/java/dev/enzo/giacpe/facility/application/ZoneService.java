@@ -1,9 +1,9 @@
 package dev.enzo.giacpe.facility.application;
 
+import dev.enzo.giacpe.facility.application.port.CameraRepository;
+import dev.enzo.giacpe.facility.application.port.ZoneRepository;
 import dev.enzo.giacpe.facility.domain.model.Zone;
 import dev.enzo.giacpe.facility.domain.model.ZoneStatus;
-import dev.enzo.giacpe.facility.infrastructure.persistence.CameraRepository;
-import dev.enzo.giacpe.facility.infrastructure.persistence.ZoneRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
