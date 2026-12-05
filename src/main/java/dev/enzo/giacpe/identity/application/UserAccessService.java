@@ -1,13 +1,14 @@
 package dev.enzo.giacpe.identity.application;
 
-import dev.enzo.giacpe.facility.application.port.ZoneRepository;
+import dev.enzo.giacpe.facility.application.ZoneLookup;
 import dev.enzo.giacpe.identity.application.port.UserAccessRepository;
 import dev.enzo.giacpe.identity.application.port.UserSessionRevocation;
 import dev.enzo.giacpe.identity.domain.model.ActivationStatus;
 import dev.enzo.giacpe.identity.domain.model.User;
 import dev.enzo.giacpe.identity.domain.model.UserRole;
 import dev.enzo.giacpe.identity.domain.repository.UserRepository;
-import org.springframework.http.HttpStatus;
+import dev.enzo.giacpe.shared.application.ApplicationException;
+import dev.enzo.giacpe.shared.application.ApplicationException.Kind;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -16,7 +17,6 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.List;
@@ -28,10 +28,10 @@ public class UserAccessService {
     private final UserRepository users;
     private final UserAccessRepository access;
     private final UserSessionRevocation sessions;
-    private final ZoneRepository zones;
+    private final ZoneLookup zones;
 
     public UserAccessService(UserRepository users, UserAccessRepository access,
-                             UserSessionRevocation sessions, ZoneRepository zones) {
+                             UserSessionRevocation sessions, ZoneLookup zones) {
         this.users = users;
         this.access = access;
         this.sessions = sessions;
@@ -70,10 +70,10 @@ public class UserAccessService {
         var assignment = requireFieldOfficer(userId);
         if (zoneId != null) {
             if (!assignment.active()) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "Only active field officers can be assigned a primary zone");
+                throw new ApplicationException(Kind.CONFLICT, "Only active field officers can be assigned a primary zone");
             }
-            if (zones.findById(zoneId).isEmpty()) {
-                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Zone not found");
+            if (!zones.existsById(zoneId)) {
+                throw new ApplicationException(Kind.NOT_FOUND, "Zone not found");
             }
         }
         access.changePrimaryZone(actor.getUserId(), userId, assignment.zoneId(), zoneId);
@@ -81,9 +81,9 @@ public class UserAccessService {
 
     private UserAccessRepository.PrimaryZone requireFieldOfficer(UUID userId) {
         var assignment = access.findPrimaryZone(userId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+                .orElseThrow(() -> new ApplicationException(Kind.NOT_FOUND, "User not found"));
         if (assignment.role() != UserRole.FIELD_OFFICER) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only field officers have a primary zone");
+            throw new ApplicationException(Kind.CONFLICT, "Only field officers have a primary zone");
         }
         return assignment;
     }
