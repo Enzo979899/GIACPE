@@ -171,6 +171,8 @@ class UserAccessControllerIntegrationTest {
         MockHttpSession adminSession = login(admin);
         UUID firstZoneId = createZone();
         UUID secondZoneId = createZone();
+        jdbc.sql("UPDATE zones SET status = 'INACTIVE' WHERE id = :id")
+                .param("id", secondZoneId).update();
 
         mockMvc.perform(get(PRIMARY_ZONE_PATH, officerId).session(managerSession))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.zoneId").isEmpty());
@@ -221,7 +223,8 @@ class UserAccessControllerIntegrationTest {
         mockMvc.perform(setPrimaryZone(UUID.randomUUID(), zoneId).session(managerSession).with(csrf()))
                 .andExpect(status().isNotFound());
         mockMvc.perform(setPrimaryZone(officerId, UUID.randomUUID()).session(managerSession).with(csrf()))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isNotFound())
+                .andExpect(status().reason("Zone not found"));
         mockMvc.perform(put(PRIMARY_ZONE_PATH, officerId).session(managerSession).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isBadRequest());
