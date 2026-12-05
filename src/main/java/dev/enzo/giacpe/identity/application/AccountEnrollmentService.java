@@ -7,8 +7,8 @@ import dev.enzo.giacpe.identity.domain.model.UserRole;
 import dev.enzo.giacpe.identity.domain.repository.UserRepository;
 import dev.enzo.giacpe.shared.application.ApplicationException;
 import dev.enzo.giacpe.shared.application.ApplicationException.Kind;
+import dev.enzo.giacpe.shared.application.CurrentActor;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,14 +30,16 @@ public class AccountEnrollmentService {
     private final UserRepository users;
     private final AccountEnrollmentRepository enrollment;
     private final PasswordEncoder passwordEncoder;
+    private final CurrentActor currentActor;
     private final SecureRandom random = new SecureRandom();
 
     public AccountEnrollmentService(UserRepository users,
                                     AccountEnrollmentRepository enrollment,
-                                    PasswordEncoder passwordEncoder) {
+                                    PasswordEncoder passwordEncoder, CurrentActor currentActor) {
         this.users = users;
         this.enrollment = enrollment;
         this.passwordEncoder = passwordEncoder;
+        this.currentActor = currentActor;
     }
 
     @PreAuthorize("hasRole('GLOBAL_ADMIN')")
@@ -97,7 +99,7 @@ public class AccountEnrollmentService {
     }
 
     private UUID currentGlobalAdminId() {
-        String email = SecurityContextHolder.getContext().getAuthentication().getName();
+        String email = currentActor.name();
 
         return users.findByEmail(email)
                 .filter(user -> user.isEnabled()
