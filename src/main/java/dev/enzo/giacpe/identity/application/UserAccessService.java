@@ -1,12 +1,12 @@
 package dev.enzo.giacpe.identity.application;
 
-import dev.enzo.giacpe.facility.infrastructure.persistence.ZoneRepository;
+import dev.enzo.giacpe.facility.application.port.ZoneRepository;
+import dev.enzo.giacpe.identity.application.port.UserAccessRepository;
+import dev.enzo.giacpe.identity.application.port.UserSessionRevocation;
 import dev.enzo.giacpe.identity.domain.model.ActivationStatus;
 import dev.enzo.giacpe.identity.domain.model.User;
 import dev.enzo.giacpe.identity.domain.model.UserRole;
 import dev.enzo.giacpe.identity.domain.repository.UserRepository;
-import dev.enzo.giacpe.identity.infrastructure.persistence.UserAccessRepository;
-import dev.enzo.giacpe.identity.infrastructure.security.UserSessionRevocationService;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -27,11 +27,11 @@ public class UserAccessService {
 
     private final UserRepository users;
     private final UserAccessRepository access;
-    private final UserSessionRevocationService sessions;
+    private final UserSessionRevocation sessions;
     private final ZoneRepository zones;
 
     public UserAccessService(UserRepository users, UserAccessRepository access,
-                             UserSessionRevocationService sessions, ZoneRepository zones) {
+                             UserSessionRevocation sessions, ZoneRepository zones) {
         this.users = users;
         this.access = access;
         this.sessions = sessions;
