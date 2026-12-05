@@ -12,23 +12,7 @@ public record FloorPlan(UUID id, String name, UUID floorId, boolean enabled) {
     public record Position(UUID targetId, BigDecimal x, BigDecimal y) {}
 
     public enum Target {
-        CAMERA("camera_id", "cameras"),
-        ZONE("zone_id", "zones");
-
-        private final String column;
-        private final String table;
-
-        Target(String column, String table) {
-            this.column = column;
-            this.table = table;
-        }
-
-        public String column() {
-            return column;
-        }
-
-        public String table() {
-            return table;
-        }
+        CAMERA,
+        ZONE
     }
 }

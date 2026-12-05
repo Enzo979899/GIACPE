@@ -1,19 +1,16 @@
 package dev.enzo.giacpe.identity.application;
 
+import dev.enzo.giacpe.identity.application.port.AccountEnrollmentRepository;
 import dev.enzo.giacpe.identity.domain.model.ActivationStatus;
 import dev.enzo.giacpe.identity.domain.model.User;
 import dev.enzo.giacpe.identity.domain.model.UserRole;
 import dev.enzo.giacpe.identity.domain.repository.UserRepository;
-import dev.enzo.giacpe.identity.infrastructure.persistence.AccountEnrollmentRepository;
-import org.hibernate.exception.ConstraintViolationException;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.http.HttpStatus;
+import dev.enzo.giacpe.shared.application.ApplicationException;
+import dev.enzo.giacpe.shared.application.ApplicationException.Kind;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -32,14 +29,17 @@ public class AccountEnrollmentService {
     private final UserRepository users;
     private final AccountEnrollmentRepository enrollment;
     private final PasswordEncoder passwordEncoder;
+    private final ActiveGlobalAdministratorLookup administrators;
     private final SecureRandom random = new SecureRandom();
 
     public AccountEnrollmentService(UserRepository users,
                                     AccountEnrollmentRepository enrollment,
-                                    PasswordEncoder passwordEncoder) {
+                                    PasswordEncoder passwordEncoder,
+                                    ActiveGlobalAdministratorLookup administrators) {
         this.users = users;
         this.enrollment = enrollment;
         this.passwordEncoder = passwordEncoder;
+        this.administrators = administrators;
     }
 
     @PreAuthorize("hasRole('GLOBAL_ADMIN')")
@@ -49,13 +49,9 @@ public class AccountEnrollmentService {
 
         try {
             enrollment.insertPendingUser(user);
-        } catch (DataIntegrityViolationException exception) {
-            if (exception.getCause() instanceof ConstraintViolationException constraint
-                    && "uq_users_email_normalized".equals(constraint.getConstraintName())) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT,
-                        "The email address is already registered");
-            }
-            throw exception;
+        } catch (AccountEnrollmentRepository.EmailAlreadyRegisteredException exception) {
+            throw new ApplicationException(Kind.CONFLICT,
+                    "The email address is already registered", exception);
         }
 
         UUID userId = user.getUserId();
@@ -70,7 +66,7 @@ public class AccountEnrollmentService {
         UUID actorId = currentGlobalAdminId();
         String token = generateToken();
         OffsetDateTime expiresAt = enrollment.renewExpiredInvitation(userId, hashToken(token))
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                .orElseThrow(() -> new ApplicationException(Kind.CONFLICT,
                         "The account has no expired invitation that can be renewed"));
 
         enrollment.appendAuditEvent("ACTIVATION_INVITATION_RENEWED", actorId, userId);
@@ -79,16 +75,16 @@ public class AccountEnrollmentService {
 
     public void activate(String token, String password) {
         if (password.isBlank() || password.length() < 8 || password.length() > 36) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+            throw new ApplicationException(Kind.INVALID_INPUT,
                     "The password must contain between 8 and 36 characters and cannot be blank");
         }
         if (password.codePoints().anyMatch(codePoint -> codePoint == 0x20E3 || codePoint == 0xFE0F
                 || (codePoint > 0x7F && Character.isEmoji(codePoint)))) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+            throw new ApplicationException(Kind.INVALID_INPUT,
                     "The password cannot contain emoji");
         }
         if (password.getBytes(StandardCharsets.UTF_8).length > 72) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+            throw new ApplicationException(Kind.INVALID_INPUT,
                     "The password exceeds 72 UTF-8 bytes. Use fewer multibyte characters");
         }
 
@@ -103,14 +99,8 @@ public class AccountEnrollmentService {
     }
 
     private UUID currentGlobalAdminId() {
-        String email = SecurityContextHolder.getContext().getAuthentication().getName();
-
-        return users.findByEmail(email)
-                .filter(user -> user.isEnabled()
-                        && user.getActivationStatus() == ActivationStatus.ACTIVATED
-                        && user.getUserRole() == UserRole.GLOBAL_ADMIN)
-                .map(User::getUserId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN));
+        return administrators.currentId()
+                .orElseThrow(() -> new ApplicationException(Kind.FORBIDDEN, null));
     }
 
     private String generateToken() {
@@ -129,8 +119,8 @@ public class AccountEnrollmentService {
         }
     }
 
-    private ResponseStatusException unavailableInvitation() {
-        return new ResponseStatusException(HttpStatus.GONE,
+    private ApplicationException unavailableInvitation() {
+        return new ApplicationException(Kind.NO_LONGER_AVAILABLE,
                 "The invitation is invalid or no longer available");
     }
 

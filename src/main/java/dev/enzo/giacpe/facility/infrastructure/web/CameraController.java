@@ -31,24 +31,31 @@ public class CameraController {
     }
 
     @GetMapping
-    public List<Camera> list() {
-        return cameras.list();
+    public List<CameraResponse> list() {
+        return cameras.list().stream().map(CameraResponse::from).toList();
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<Camera> find(@PathVariable UUID id) {
-        return ResponseEntity.of(cameras.find(id));
+    public ResponseEntity<CameraResponse> find(@PathVariable UUID id) {
+        return ResponseEntity.of(cameras.find(id).map(CameraResponse::from));
     }
 
     @PostMapping
-    public ResponseEntity<Camera> create(@Valid @RequestBody CameraRequest request) {
+    public ResponseEntity<CameraResponse> create(@Valid @RequestBody CameraRequest request) {
         Camera camera = cameras.create(request.technicalReference(), request.status(), request.zoneId());
-        return ResponseEntity.created(URI.create("/api/cameras/" + camera.id())).body(camera);
+        return ResponseEntity.created(URI.create("/api/cameras/" + camera.id())).body(CameraResponse.from(camera));
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<Camera> update(@PathVariable UUID id, @Valid @RequestBody CameraRequest request) {
-        return ResponseEntity.of(cameras.update(id, request.technicalReference(), request.status(), request.zoneId()));
+    public ResponseEntity<CameraResponse> update(@PathVariable UUID id, @Valid @RequestBody CameraRequest request) {
+        return ResponseEntity.of(cameras.update(id, request.technicalReference(), request.status(), request.zoneId())
+                .map(CameraResponse::from));
+    }
+
+    public record CameraResponse(UUID id, String technicalReference, CameraStatus status, UUID zoneId) {
+        private static CameraResponse from(Camera camera) {
+            return new CameraResponse(camera.id(), camera.technicalReference(), camera.status(), camera.zoneId());
+        }
     }
 
     public record CameraRequest(

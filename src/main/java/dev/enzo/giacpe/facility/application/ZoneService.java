@@ -1,14 +1,14 @@
 package dev.enzo.giacpe.facility.application;
 
+import dev.enzo.giacpe.facility.application.port.CameraRepository;
+import dev.enzo.giacpe.facility.application.port.ZoneRepository;
 import dev.enzo.giacpe.facility.domain.model.Zone;
 import dev.enzo.giacpe.facility.domain.model.ZoneStatus;
-import dev.enzo.giacpe.facility.infrastructure.persistence.CameraRepository;
-import dev.enzo.giacpe.facility.infrastructure.persistence.ZoneRepository;
-import org.springframework.http.HttpStatus;
+import dev.enzo.giacpe.shared.application.ApplicationException;
+import dev.enzo.giacpe.shared.application.ApplicationException.Kind;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Optional;
@@ -59,7 +59,7 @@ public class ZoneService {
         UUID actorId = administrator.currentId();
         return zones.findByIdForUpdate(id).map(before -> {
             if (cameras.existsActiveByZoneId(id)) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "Zone still has active cameras");
+                throw new ApplicationException(Kind.CONFLICT, "Zone still has active cameras");
             }
             return saveChange("ZONE_DEACTIVATED", actorId, before, new Zone(id, before.name(), ZoneStatus.INACTIVE));
         });

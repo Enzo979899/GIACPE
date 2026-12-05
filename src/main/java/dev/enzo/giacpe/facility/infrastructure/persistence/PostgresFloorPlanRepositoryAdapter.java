@@ -1,5 +1,15 @@
 package dev.enzo.giacpe.facility.infrastructure.persistence;
 
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorArchived;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorCreated;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorEvent;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorPlanDisabled;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorPlanPublished;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.PlanArchived;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.PlanCreated;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.PlanEvent;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.PositionChanged;
+import dev.enzo.giacpe.facility.application.port.FloorPlanRepository;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Floor;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Image;
@@ -7,6 +17,7 @@ import dev.enzo.giacpe.facility.domain.model.FloorPlan.Position;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Target;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.sql.Types;
 import java.util.List;
@@ -14,7 +25,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public class FloorPlanRepository {
+public class PostgresFloorPlanRepositoryAdapter implements FloorPlanRepository {
 
     private static final String FLOORS = """
             SELECT id, name, plan_id, enabled FROM floors WHERE NOT archived
@@ -26,33 +37,41 @@ public class FloorPlanRepository {
             """;
 
     private final JdbcClient jdbc;
+    private final JsonMapper json;
 
-    public FloorPlanRepository(JdbcClient jdbc) {
+    public PostgresFloorPlanRepositoryAdapter(JdbcClient jdbc, JsonMapper json) {
         this.jdbc = jdbc;
+        this.json = json;
     }
 
+    @Override
     public void lockConfiguration() {
         jdbc.sql("SELECT pg_advisory_xact_lock(:key)")
                 .param("key", 0x4749414350450002L)
                 .query((row, index) -> true).single();
     }
 
+    @Override
     public List<Floor> floors() {
         return jdbc.sql(FLOORS + " ORDER BY name, id").query(Floor.class).list();
     }
 
+    @Override
     public Optional<Floor> floor(UUID id) {
         return jdbc.sql(FLOORS + " AND id = :id").param("id", id).query(Floor.class).optional();
     }
 
+    @Override
     public List<FloorPlan> plans() {
         return jdbc.sql(PLANS + " ORDER BY p.name, p.id").query(FloorPlan.class).list();
     }
 
+    @Override
     public Optional<FloorPlan> plan(UUID id) {
         return jdbc.sql(PLANS + " AND p.id = :id").param("id", id).query(FloorPlan.class).optional();
     }
 
+    @Override
     public Optional<Image> image(UUID id) {
         return jdbc.sql("""
                 SELECT image_type, image_data FROM floor_plans WHERE id = :id AND NOT archived
@@ -61,11 +80,13 @@ public class FloorPlanRepository {
                 .optional();
     }
 
+    @Override
     public void insertFloor(UUID id, String name) {
         jdbc.sql("INSERT INTO floors (id, name) VALUES (:id, :name)")
                 .param("id", id).param("name", name).update();
     }
 
+    @Override
     public void insertPlan(UUID id, String name, Image image) {
         jdbc.sql("""
                 INSERT INTO floor_plans (id, name, image_type, image_data)
@@ -74,6 +95,7 @@ public class FloorPlanRepository {
                 .param("type", image.contentType()).param("data", image.data()).update();
     }
 
+    @Override
     public void updateFloor(Floor floor) {
         jdbc.sql("""
                 UPDATE floors SET plan_id = :planId, enabled = :enabled WHERE id = :id
@@ -81,55 +103,63 @@ public class FloorPlanRepository {
                 .param("enabled", floor.enabled()).update();
     }
 
+    @Override
     public void archiveFloor(UUID id) {
         jdbc.sql("UPDATE floors SET archived = TRUE, enabled = FALSE, plan_id = NULL WHERE id = :id")
                 .param("id", id).update();
     }
 
+    @Override
     public void archivePlan(UUID id) {
         jdbc.sql("UPDATE floor_plans SET archived = TRUE WHERE id = :id").param("id", id).update();
     }
 
+    @Override
     public List<Position> positions(UUID planId, Target target) {
-        String column = target.column();
+        String column = targetColumn(target);
         return jdbc.sql("""
                 SELECT %1$s AS target_id, x, y FROM floor_plan_positions
                 WHERE plan_id = :planId AND %1$s IS NOT NULL ORDER BY %1$s
                 """.formatted(column)).param("planId", planId).query(Position.class).list();
     }
 
+    @Override
     public Optional<Position> position(UUID planId, Target target, UUID targetId) {
         String sql = """
                 SELECT %1$s AS target_id, x, y FROM floor_plan_positions
                 WHERE plan_id = :planId AND %1$s = :targetId
-                """.formatted(target.column());
+                """.formatted(targetColumn(target));
         return jdbc.sql(sql).param("planId", planId).param("targetId", targetId)
                 .query(Position.class).optional();
     }
 
-    public Optional<String> lockTarget(UUID targetId, Target target) {
-        return jdbc.sql("SELECT status FROM " + target.table() + " WHERE id = :id FOR SHARE")
-                .param("id", targetId).query(String.class).optional();
+    @Override
+    public Optional<TargetStatus> lockTarget(UUID targetId, Target target) {
+        return jdbc.sql("SELECT status FROM " + targetTable(target) + " WHERE id = :id FOR SHARE")
+                .param("id", targetId).query(String.class).optional().map(TargetStatus::valueOf);
     }
 
+    @Override
     public boolean hasActiveTargets(UUID planId, Target target) {
         String sql = """
                 SELECT t.status FROM %s t JOIN floor_plan_positions p ON p.%s = t.id
                 WHERE p.plan_id = :planId ORDER BY t.id FOR SHARE OF t
-                """.formatted(target.table(), target.column());
-        return jdbc.sql(sql).param("planId", planId).query(String.class).list().contains("ACTIVE");
+                """.formatted(targetTable(target), targetColumn(target));
+        return jdbc.sql(sql).param("planId", planId).query(String.class).list().contains(TargetStatus.ACTIVE.name());
     }
 
+    @Override
     public boolean conflicts(UUID planId, UUID targetId, Target target) {
         String sql = """
                 SELECT EXISTS (
                     SELECT 1 FROM floor_plan_positions p JOIN floors f ON f.plan_id = p.plan_id
                     WHERE f.enabled AND p.plan_id <> :planId AND p.%s = :targetId
                 )
-                """.formatted(target.column());
+                """.formatted(targetColumn(target));
         return jdbc.sql(sql).param("planId", planId).param("targetId", targetId).query(Boolean.class).single();
     }
 
+    @Override
     public boolean conflictsOnPublish(UUID planId, UUID floorId) {
         return jdbc.sql("""
                 SELECT EXISTS (
@@ -142,26 +172,41 @@ public class FloorPlanRepository {
                 """).param("planId", planId).param("floorId", floorId).query(Boolean.class).single();
     }
 
+    @Override
     public void savePosition(UUID planId, Target target, Position position) {
         String sql = """
                 INSERT INTO floor_plan_positions (plan_id, %1$s, x, y) VALUES (:planId, :targetId, :x, :y)
                 ON CONFLICT (plan_id, %1$s) DO UPDATE SET x = EXCLUDED.x, y = EXCLUDED.y
-                """.formatted(target.column());
+                """.formatted(targetColumn(target));
         jdbc.sql(sql).param("planId", planId).param("targetId", position.targetId())
                 .param("x", position.x()).param("y", position.y()).update();
     }
 
+    @Override
     public void removePosition(UUID planId, Target target, UUID targetId) {
-        String sql = "DELETE FROM floor_plan_positions WHERE plan_id = :planId AND " + target.column() + " = :targetId";
+        String sql = "DELETE FROM floor_plan_positions WHERE plan_id = :planId AND " + targetColumn(target) + " = :targetId";
         jdbc.sql(sql).param("planId", planId).param("targetId", targetId).update();
     }
 
-    public void auditFloor(String event, UUID actorId, UUID floorId, String details) {
-        audit("subject_floor_id", event, actorId, floorId, details);
+    @Override
+    public void auditFloor(UUID actorId, UUID floorId, FloorEvent event) {
+        String eventType = switch (event) {
+            case FloorCreated ignored -> "FLOOR_CREATED";
+            case FloorPlanPublished ignored -> "FLOOR_PLAN_PUBLISHED";
+            case FloorPlanDisabled ignored -> "FLOOR_PLAN_DISABLED";
+            case FloorArchived ignored -> "FLOOR_ARCHIVED";
+        };
+        audit("subject_floor_id", eventType, actorId, floorId, json.writeValueAsString(event));
     }
 
-    public void auditPlan(String event, UUID actorId, UUID planId, String details) {
-        audit("subject_floor_plan_id", event, actorId, planId, details);
+    @Override
+    public void auditPlan(UUID actorId, UUID planId, PlanEvent event) {
+        String eventType = switch (event) {
+            case PlanCreated ignored -> "FLOOR_PLAN_CREATED";
+            case PlanArchived ignored -> "FLOOR_PLAN_ARCHIVED";
+            case PositionChanged ignored -> "FLOOR_PLAN_POSITION_CHANGED";
+        };
+        audit("subject_floor_plan_id", eventType, actorId, planId, json.writeValueAsString(event));
     }
 
     private void audit(String column, String event, UUID actorId, UUID subjectId, String details) {
@@ -170,5 +215,19 @@ public class FloorPlanRepository {
                 VALUES (:event, :actorId, :subjectId, CAST(:details AS jsonb))
                 """.formatted(column)).param("event", event).param("actorId", actorId)
                 .param("subjectId", subjectId).param("details", details).update();
+    }
+
+    private static String targetColumn(Target target) {
+        return switch (target) {
+            case CAMERA -> "camera_id";
+            case ZONE -> "zone_id";
+        };
+    }
+
+    private static String targetTable(Target target) {
+        return switch (target) {
+            case CAMERA -> "cameras";
+            case ZONE -> "zones";
+        };
     }
 }

@@ -1,9 +1,7 @@
 package dev.enzo.giacpe.facility.application;
 
-import dev.enzo.giacpe.identity.domain.model.User;
-import dev.enzo.giacpe.identity.domain.repository.UserRepository;
+import dev.enzo.giacpe.facility.application.port.ActiveAdministratorLookup;
 import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 
 import java.util.UUID;
@@ -11,17 +9,14 @@ import java.util.UUID;
 @Component
 class FacilityAdministrator {
 
-    private final UserRepository users;
+    private final ActiveAdministratorLookup administrators;
 
-    FacilityAdministrator(UserRepository users) {
-        this.users = users;
+    FacilityAdministrator(ActiveAdministratorLookup administrators) {
+        this.administrators = administrators;
     }
 
     UUID currentId() {
-        String email = SecurityContextHolder.getContext().getAuthentication().getName();
-        return users.findByEmail(email)
-                .filter(User::isActiveGlobalAdmin)
-                .map(User::getUserId)
+        return administrators.currentId()
                 .orElseThrow(() -> new AccessDeniedException("An active global administrator is required"));
     }
 }

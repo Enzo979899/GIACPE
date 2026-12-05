@@ -56,35 +56,38 @@ public class FloorPlanController {
     }
 
     @GetMapping("/floors")
-    public List<Floor> floors() {
-        return plans.floors();
+    public List<FloorResponse> floors() {
+        return plans.floors().stream().map(FloorResponse::from).toList();
     }
 
     @GetMapping("/floors/{floorId}")
-    public Floor floor(@PathVariable UUID floorId) {
-        return plans.floor(floorId);
+    public FloorResponse floor(@PathVariable UUID floorId) {
+        return FloorResponse.from(plans.floor(floorId));
     }
 
     @PostMapping("/floors")
-    public ResponseEntity<Floor> createFloor(@Valid @RequestBody FloorRequest request) {
+    public ResponseEntity<FloorResponse> createFloor(@Valid @RequestBody FloorRequest request) {
         Floor floor = plans.createFloor(request.name());
-        return ResponseEntity.created(URI.create("/api/floors/" + floor.id())).body(floor);
+        return ResponseEntity.created(URI.create("/api/floors/" + floor.id())).body(FloorResponse.from(floor));
     }
 
     @GetMapping("/floor-plans")
-    public List<FloorPlan> listPlans() {
-        return plans.plans();
+    public List<PlanResponse> listPlans() {
+        return plans.plans().stream().map(PlanResponse::from).toList();
     }
 
     @PostMapping(path = "/floor-plans", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<FloorPlan> createPlan(@Valid @ModelAttribute PlanUpload request) throws IOException {
+    public ResponseEntity<PlanResponse> createPlan(@Valid @ModelAttribute PlanUpload request) throws IOException {
         FloorPlan plan = plans.createPlan(request.name(), readImage(request.image()));
-        return ResponseEntity.created(URI.create("/api/floor-plans/" + plan.id())).body(plan);
+        return ResponseEntity.created(URI.create("/api/floor-plans/" + plan.id())).body(PlanResponse.from(plan));
     }
 
     @GetMapping("/floor-plans/{planId}")
-    public PlanDetails plan(@PathVariable UUID planId) {
-        return plans.plan(planId);
+    public PlanDetailsResponse plan(@PathVariable UUID planId) {
+        PlanDetails details = plans.plan(planId);
+        return new PlanDetailsResponse(PlanResponse.from(details.plan()),
+                details.cameras().stream().map(PositionResponse::from).toList(),
+                details.zones().stream().map(PositionResponse::from).toList());
     }
 
     @GetMapping("/floor-plans/{planId}/image")
@@ -94,8 +97,9 @@ public class FloorPlanController {
     }
 
     @PutMapping("/floors/{floorId}/plan")
-    public Floor publish(@PathVariable UUID floorId, @Valid @RequestBody PublishRequest request) {
-        return plans.publish(floorId, request.planId(), Boolean.TRUE.equals(request.positionsReviewed()));
+    public FloorResponse publish(@PathVariable UUID floorId, @Valid @RequestBody PublishRequest request) {
+        return FloorResponse.from(plans.publish(
+                floorId, request.planId(), Boolean.TRUE.equals(request.positionsReviewed())));
     }
 
     @PutMapping("/floors/{floorId}/plan/deactivation")
@@ -117,15 +121,17 @@ public class FloorPlanController {
     }
 
     @PutMapping("/floor-plans/{planId}/cameras/{cameraId}")
-    public Position saveCamera(@PathVariable UUID planId, @PathVariable UUID cameraId,
-                               @Valid @RequestBody Coordinates coordinates) {
-        return plans.savePosition(planId, Target.CAMERA, new Position(cameraId, coordinates.x(), coordinates.y()));
+    public PositionResponse saveCamera(@PathVariable UUID planId, @PathVariable UUID cameraId,
+                                       @Valid @RequestBody Coordinates coordinates) {
+        return PositionResponse.from(plans.savePosition(
+                planId, Target.CAMERA, new Position(cameraId, coordinates.x(), coordinates.y())));
     }
 
     @PutMapping("/floor-plans/{planId}/zones/{zoneId}")
-    public Position saveZone(@PathVariable UUID planId, @PathVariable UUID zoneId,
-                             @Valid @RequestBody Coordinates coordinates) {
-        return plans.savePosition(planId, Target.ZONE, new Position(zoneId, coordinates.x(), coordinates.y()));
+    public PositionResponse saveZone(@PathVariable UUID planId, @PathVariable UUID zoneId,
+                                     @Valid @RequestBody Coordinates coordinates) {
+        return PositionResponse.from(plans.savePosition(
+                planId, Target.ZONE, new Position(zoneId, coordinates.x(), coordinates.y())));
     }
 
     @DeleteMapping("/floor-plans/{planId}/cameras/{cameraId}")
@@ -185,6 +191,27 @@ public class FloorPlanController {
     private static ResponseStatusException unsupportedImage() {
         return new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Only PNG and JPEG are supported");
     }
+
+    public record FloorResponse(UUID id, String name, UUID planId, boolean enabled) {
+        private static FloorResponse from(Floor floor) {
+            return new FloorResponse(floor.id(), floor.name(), floor.planId(), floor.enabled());
+        }
+    }
+
+    public record PlanResponse(UUID id, String name, UUID floorId, boolean enabled) {
+        private static PlanResponse from(FloorPlan plan) {
+            return new PlanResponse(plan.id(), plan.name(), plan.floorId(), plan.enabled());
+        }
+    }
+
+    public record PositionResponse(UUID targetId, BigDecimal x, BigDecimal y) {
+        private static PositionResponse from(Position position) {
+            return new PositionResponse(position.targetId(), position.x(), position.y());
+        }
+    }
+
+    public record PlanDetailsResponse(PlanResponse plan, List<PositionResponse> cameras,
+                                      List<PositionResponse> zones) {}
 
     public record FloorRequest(@NotBlank @Size(max = 150) String name) {}
     public record PlanUpload(@NotBlank @Size(max = 150) String name, @NotNull MultipartFile image) {}

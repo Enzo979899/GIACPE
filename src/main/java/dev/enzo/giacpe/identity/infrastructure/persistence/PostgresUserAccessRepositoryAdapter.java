@@ -1,5 +1,6 @@
 package dev.enzo.giacpe.identity.infrastructure.persistence;
 
+import dev.enzo.giacpe.identity.application.port.UserAccessRepository;
 import dev.enzo.giacpe.identity.domain.model.User;
 import dev.enzo.giacpe.identity.domain.model.UserRole;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -12,15 +13,16 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public class UserAccessRepository {
+public class PostgresUserAccessRepositoryAdapter implements UserAccessRepository {
 
     private static final long USER_ACCESS_LOCK = 0x4749414350450001L;
     private final JdbcClient jdbc;
 
-    public UserAccessRepository(JdbcClient jdbc) {
+    public PostgresUserAccessRepositoryAdapter(JdbcClient jdbc) {
         this.jdbc = jdbc;
     }
 
+    @Override
     public void lockAccessChanges() {
         jdbc.sql("SELECT pg_advisory_xact_lock(:key)")
                 .param("key", USER_ACCESS_LOCK)
@@ -28,6 +30,7 @@ public class UserAccessRepository {
                 .single();
     }
 
+    @Override
     public boolean hasAnotherActiveGlobalAdmin(UUID userId) {
         return jdbc.sql("""
                 SELECT EXISTS (
@@ -44,6 +47,7 @@ public class UserAccessRepository {
                 .single();
     }
 
+    @Override
     public List<FieldOfficerOption> findActiveFieldOfficers() {
         return jdbc.sql("""
                 SELECT id, name, primary_zone_id
@@ -56,8 +60,7 @@ public class UserAccessRepository {
                 .list();
     }
 
-    public record FieldOfficerOption(UUID id, String name, UUID primaryZoneId) {}
-
+    @Override
     public Optional<PrimaryZone> findPrimaryZone(UUID userId) {
         return jdbc.sql("SELECT role, primary_zone_id, activation_status, enabled FROM users WHERE id = :id")
                 .param("id", userId)
@@ -67,6 +70,7 @@ public class UserAccessRepository {
                 .optional();
     }
 
+    @Override
     public void changePrimaryZone(UUID actorId, UUID userId, UUID previousZoneId, UUID zoneId) {
         if (Objects.equals(previousZoneId, zoneId)) {
             return;
@@ -92,8 +96,7 @@ public class UserAccessRepository {
                 .update();
     }
 
-    public record PrimaryZone(UserRole role, UUID zoneId, boolean active) {}
-
+    @Override
     public void appendAuditEvent(String eventType, UUID actorId, User before, User requested) {
         jdbc.sql("""
                 INSERT INTO audit_events (event_type, actor_user_id, subject_user_id, details)

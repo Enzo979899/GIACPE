@@ -1,17 +1,17 @@
 package dev.enzo.giacpe.facility.application;
 
+import dev.enzo.giacpe.facility.application.port.CameraRepository;
+import dev.enzo.giacpe.facility.application.port.CameraRepository.DuplicateTechnicalReferenceException;
+import dev.enzo.giacpe.facility.application.port.ZoneRepository;
 import dev.enzo.giacpe.facility.domain.model.Camera;
 import dev.enzo.giacpe.facility.domain.model.CameraStatus;
 import dev.enzo.giacpe.facility.domain.model.Zone;
 import dev.enzo.giacpe.facility.domain.model.ZoneStatus;
-import dev.enzo.giacpe.facility.infrastructure.persistence.CameraRepository;
-import dev.enzo.giacpe.facility.infrastructure.persistence.ZoneRepository;
-import org.springframework.dao.DuplicateKeyException;
-import org.springframework.http.HttpStatus;
+import dev.enzo.giacpe.shared.application.ApplicationException;
+import dev.enzo.giacpe.shared.application.ApplicationException.Kind;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Optional;
@@ -50,7 +50,7 @@ public class CameraService {
         validateZone(camera);
         try {
             cameras.insert(camera);
-        } catch (DuplicateKeyException exception) {
+        } catch (DuplicateTechnicalReferenceException exception) {
             throw duplicateReference(exception);
         }
         cameras.appendAuditEvent("CAMERA_CREATED", actorId, null, camera);
@@ -71,7 +71,7 @@ public class CameraService {
         validateZone(after);
         try {
             cameras.update(after);
-        } catch (DuplicateKeyException exception) {
+        } catch (DuplicateTechnicalReferenceException exception) {
             throw duplicateReference(exception);
         }
 
@@ -87,19 +87,19 @@ public class CameraService {
         UUID zoneId = camera.zoneId();
         if (zoneId == null) {
             if (camera.status() == CameraStatus.ACTIVE) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An active camera requires a zone");
+                throw new ApplicationException(Kind.INVALID_INPUT, "An active camera requires a zone");
             }
             return;
         }
 
         Zone zone = zones.findByIdForUpdate(zoneId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Zone not found"));
+                .orElseThrow(() -> new ApplicationException(Kind.NOT_FOUND, "Zone not found"));
         if (camera.status() == CameraStatus.ACTIVE && zone.status() != ZoneStatus.ACTIVE) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "An active camera requires an active zone");
+            throw new ApplicationException(Kind.CONFLICT, "An active camera requires an active zone");
         }
     }
 
-    private ResponseStatusException duplicateReference(DuplicateKeyException cause) {
-        return new ResponseStatusException(HttpStatus.CONFLICT, "Camera technical reference already exists", cause);
+    private ApplicationException duplicateReference(DuplicateTechnicalReferenceException cause) {
+        return new ApplicationException(Kind.CONFLICT, "Camera technical reference already exists", cause);
     }
 }

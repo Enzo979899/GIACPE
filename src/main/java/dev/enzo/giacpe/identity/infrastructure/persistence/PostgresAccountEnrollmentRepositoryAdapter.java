@@ -1,6 +1,9 @@
 package dev.enzo.giacpe.identity.infrastructure.persistence;
 
+import dev.enzo.giacpe.identity.application.port.AccountEnrollmentRepository;
 import dev.enzo.giacpe.identity.domain.model.User;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -9,20 +12,30 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public class AccountEnrollmentRepository {
+public class PostgresAccountEnrollmentRepositoryAdapter implements AccountEnrollmentRepository {
 
     private final SpringDataUserRepository users;
     private final JdbcClient jdbc;
 
-    public AccountEnrollmentRepository(SpringDataUserRepository users, JdbcClient jdbc) {
+    public PostgresAccountEnrollmentRepositoryAdapter(SpringDataUserRepository users, JdbcClient jdbc) {
         this.users = users;
         this.jdbc = jdbc;
     }
 
+    @Override
     public void insertPendingUser(User user) {
-        users.saveAndFlush(UserPersistenceMapper.toEntity(user));
+        try {
+            users.saveAndFlush(UserPersistenceMapper.toEntity(user));
+        } catch (DataIntegrityViolationException exception) {
+            if (exception.getCause() instanceof ConstraintViolationException constraint
+                    && "uq_users_email_normalized".equals(constraint.getConstraintName())) {
+                throw new EmailAlreadyRegisteredException(exception);
+            }
+            throw exception;
+        }
     }
 
+    @Override
     public OffsetDateTime issueInvitation(UUID userId, String tokenHash) {
         return jdbc.sql("""
                 INSERT INTO activation_invitations (user_id, token_hash, expires_at)
@@ -35,6 +48,7 @@ public class AccountEnrollmentRepository {
                 .single();
     }
 
+    @Override
     public Optional<OffsetDateTime> renewExpiredInvitation(UUID userId, String tokenHash) {
         return jdbc.sql("""
                 UPDATE activation_invitations AS invitation
@@ -54,6 +68,7 @@ public class AccountEnrollmentRepository {
                 .optional();
     }
 
+    @Override
     public Optional<UUID> consumeInvitation(String tokenHash) {
         return jdbc.sql("""
                 UPDATE activation_invitations
@@ -68,6 +83,7 @@ public class AccountEnrollmentRepository {
                 .optional();
     }
 
+    @Override
     public void appendAuditEvent(String eventType, UUID actorId, UUID subjectId) {
         jdbc.sql("""
                 INSERT INTO audit_events (event_type, actor_user_id, subject_user_id)

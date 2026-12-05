@@ -1,5 +1,7 @@
 package dev.enzo.giacpe.facility.infrastructure.persistence;
 
+import dev.enzo.giacpe.facility.application.ZoneLookup;
+import dev.enzo.giacpe.facility.application.port.ZoneRepository;
 import dev.enzo.giacpe.facility.domain.model.Zone;
 import dev.enzo.giacpe.facility.domain.model.ZoneStatus;
 import org.springframework.jdbc.core.RowMapper;
@@ -12,23 +14,25 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public class ZoneRepository {
+public class PostgresZoneRepositoryAdapter implements ZoneRepository, ZoneLookup {
 
     private static final RowMapper<Zone> ZONE_MAPPER = (row, index) -> new Zone(
             row.getObject("id", UUID.class), row.getString("name"), ZoneStatus.valueOf(row.getString("status")));
 
     private final JdbcClient jdbc;
 
-    public ZoneRepository(JdbcClient jdbc) {
+    public PostgresZoneRepositoryAdapter(JdbcClient jdbc) {
         this.jdbc = jdbc;
     }
 
+    @Override
     public List<Zone> findAll() {
         return jdbc.sql("SELECT id, name, status FROM zones ORDER BY name, id")
                 .query(ZONE_MAPPER)
                 .list();
     }
 
+    @Override
     public Optional<Zone> findById(UUID id) {
         return jdbc.sql("SELECT id, name, status FROM zones WHERE id = :id")
                 .param("id", id)
@@ -36,6 +40,15 @@ public class ZoneRepository {
                 .optional();
     }
 
+    @Override
+    public boolean existsById(UUID id) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM zones WHERE id = :id)")
+                .param("id", id)
+                .query(Boolean.class)
+                .single();
+    }
+
+    @Override
     public Optional<Zone> findByIdForUpdate(UUID id) {
         return jdbc.sql("SELECT id, name, status FROM zones WHERE id = :id FOR UPDATE")
                 .param("id", id)
@@ -43,6 +56,7 @@ public class ZoneRepository {
                 .optional();
     }
 
+    @Override
     public void insert(Zone zone) {
         jdbc.sql("INSERT INTO zones (id, name, status) VALUES (:id, :name, :status)")
                 .param("id", zone.id())
@@ -51,6 +65,7 @@ public class ZoneRepository {
                 .update();
     }
 
+    @Override
     public void update(Zone zone) {
         jdbc.sql("UPDATE zones SET name = :name, status = :status WHERE id = :id")
                 .param("id", zone.id())
@@ -59,6 +74,7 @@ public class ZoneRepository {
                 .update();
     }
 
+    @Override
     public void appendAuditEvent(String eventType, UUID actorId, Zone before, Zone after) {
         jdbc.sql("""
                 INSERT INTO audit_events (event_type, actor_user_id, subject_zone_id, details)
