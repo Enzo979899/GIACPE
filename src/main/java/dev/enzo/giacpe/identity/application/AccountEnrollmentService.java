@@ -1,12 +1,10 @@
 package dev.enzo.giacpe.identity.application;
 
+import dev.enzo.giacpe.identity.application.port.AccountEnrollmentRepository;
 import dev.enzo.giacpe.identity.domain.model.ActivationStatus;
 import dev.enzo.giacpe.identity.domain.model.User;
 import dev.enzo.giacpe.identity.domain.model.UserRole;
 import dev.enzo.giacpe.identity.domain.repository.UserRepository;
-import dev.enzo.giacpe.identity.infrastructure.persistence.AccountEnrollmentRepository;
-import org.hibernate.exception.ConstraintViolationException;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -49,13 +47,9 @@ public class AccountEnrollmentService {
 
         try {
             enrollment.insertPendingUser(user);
-        } catch (DataIntegrityViolationException exception) {
-            if (exception.getCause() instanceof ConstraintViolationException constraint
-                    && "uq_users_email_normalized".equals(constraint.getConstraintName())) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT,
-                        "The email address is already registered");
-            }
-            throw exception;
+        } catch (AccountEnrollmentRepository.EmailAlreadyRegisteredException exception) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "The email address is already registered");
         }
 
         UUID userId = user.getUserId();
