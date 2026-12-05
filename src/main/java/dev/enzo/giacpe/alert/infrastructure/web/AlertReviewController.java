@@ -1,8 +1,6 @@
 package dev.enzo.giacpe.alert.infrastructure.web;
 
 import dev.enzo.giacpe.alert.application.AlertReviewService;
-import dev.enzo.giacpe.alert.domain.model.Alert;
-import dev.enzo.giacpe.alert.domain.model.Incident;
 import dev.enzo.giacpe.shared.application.ApplicationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -29,19 +27,19 @@ public class AlertReviewController {
     }
 
     @GetMapping
-    public List<Alert> pending() {
-        return review.pending();
+    public List<AlertResponse> pending() {
+        return review.pending().stream().map(AlertResponse::from).toList();
     }
 
     @GetMapping("/{id}")
-    public AlertReviewService.AlertDetail detail(@PathVariable UUID id) {
-        return review.detail(id);
+    public AlertDetailResponse detail(@PathVariable UUID id) {
+        return AlertDetailResponse.from(review.detail(id));
     }
 
     @PostMapping("/{id}/confirmation")
     @ResponseStatus(HttpStatus.CREATED)
-    public Incident confirm(@PathVariable UUID id, @RequestBody(required = false) DecisionRequest request) {
-        return review.confirm(id, request == null ? null : request.justification());
+    public IncidentResponse confirm(@PathVariable UUID id, @RequestBody(required = false) DecisionRequest request) {
+        return IncidentResponse.from(review.confirm(id, request == null ? null : request.justification()));
     }
 
     @PostMapping("/{id}/discard")
