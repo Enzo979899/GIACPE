@@ -83,6 +83,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.DELETE, "/api/floors/*", "/api/floor-plans/*",
                                 "/api/floor-plans/*/cameras/*", "/api/floor-plans/*/zones/*")
                         .hasRole("GLOBAL_ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/alerts", "/api/alerts/*")
+                        .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
+                        .requestMatchers(HttpMethod.POST, "/api/alerts/*/confirmation", "/api/alerts/*/discard")
+                        .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
                         .anyRequest().denyAll()
                 )
                 .exceptionHandling(exceptions -> exceptions
