@@ -1,5 +1,6 @@
 package dev.enzo.giacpe.facility.infrastructure.persistence;
 
+import dev.enzo.giacpe.facility.application.ZoneLookup;
 import dev.enzo.giacpe.facility.application.port.ZoneRepository;
 import dev.enzo.giacpe.facility.domain.model.Zone;
 import dev.enzo.giacpe.facility.domain.model.ZoneStatus;
@@ -13,7 +14,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public class PostgresZoneRepositoryAdapter implements ZoneRepository {
+public class PostgresZoneRepositoryAdapter implements ZoneRepository, ZoneLookup {
 
     private static final RowMapper<Zone> ZONE_MAPPER = (row, index) -> new Zone(
             row.getObject("id", UUID.class), row.getString("name"), ZoneStatus.valueOf(row.getString("status")));
@@ -37,6 +38,14 @@ public class PostgresZoneRepositoryAdapter implements ZoneRepository {
                 .param("id", id)
                 .query(ZONE_MAPPER)
                 .optional();
+    }
+
+    @Override
+    public boolean existsById(UUID id) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM zones WHERE id = :id)")
+                .param("id", id)
+                .query(Boolean.class)
+                .single();
     }
 
     @Override
