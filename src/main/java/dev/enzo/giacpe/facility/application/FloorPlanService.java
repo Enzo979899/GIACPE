@@ -1,11 +1,11 @@
 package dev.enzo.giacpe.facility.application;
 
-import dev.enzo.giacpe.facility.domain.model.FloorPlan;
+import dev.enzo.giacpe.facility.application.port.FloorPlanRepository;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Floor;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Image;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Position;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Target;
-import dev.enzo.giacpe.facility.infrastructure.persistence.FloorPlanRepository;
+import dev.enzo.giacpe.facility.domain.model.FloorPlan;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -164,7 +164,7 @@ public class FloorPlanService {
         if (previous.isEmpty()) {
             return;
         }
-        if (plan.enabled() && (target == Target.CAMERA || "ACTIVE".equals(requireTarget(target, targetId)))) {
+        if (plan.enabled() && (target == Target.CAMERA || requireTarget(target, targetId))) {
             throw conflict("Disable the plan before removing a camera or an active zone");
         }
         repository.removePosition(planId, target, targetId);
@@ -185,7 +185,7 @@ public class FloorPlanService {
         return repository.plan(id).orElseThrow(() -> notFound("Plan"));
     }
 
-    private String requireTarget(Target target, UUID id) {
+    private boolean requireTarget(Target target, UUID id) {
         return repository.lockTarget(id, target).orElseThrow(() -> notFound("Camera or zone"));
     }
 
