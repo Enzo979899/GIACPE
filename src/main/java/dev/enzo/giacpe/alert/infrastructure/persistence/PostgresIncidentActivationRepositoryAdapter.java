@@ -1,0 +1,57 @@
+package dev.enzo.giacpe.alert.infrastructure.persistence;
+
+import dev.enzo.giacpe.alert.application.port.IncidentActivationRepository;
+import dev.enzo.giacpe.alert.domain.model.Alert;
+import dev.enzo.giacpe.alert.domain.model.Incident;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+import java.util.Optional;
+import java.util.UUID;
+
+@Repository
+public class PostgresIncidentActivationRepositoryAdapter implements IncidentActivationRepository {
+
+    private static final RowMapper<Incident> INCIDENT = (rs, rowNum) -> new Incident(
+            rs.getObject("id", UUID.class),
+            rs.getObject("alert_id", UUID.class),
+            rs.getObject("camera_id", UUID.class),
+            rs.getObject("zone_id", UUID.class),
+            Alert.Priority.valueOf(rs.getString("max_priority")),
+            Incident.Status.valueOf(rs.getString("status")));
+
+    private final JdbcClient jdbc;
+
+    public PostgresIncidentActivationRepositoryAdapter(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @Override
+    public Optional<Incident> lock(UUID incidentId) {
+        return jdbc.sql("""
+                SELECT id, alert_id, camera_id, zone_id, max_priority, status
+                FROM incidents WHERE id = :id FOR UPDATE
+                """).param("id", incidentId).query(INCIDENT).optional();
+    }
+
+    @Override
+    public Incident recordActivation(Incident incident, UUID actorId) {
+        Incident activated = jdbc.sql("""
+                UPDATE incidents SET status = :newStatus
+                WHERE id = :id AND status = :previousStatus
+                RETURNING id, alert_id, camera_id, zone_id, max_priority, status
+                """).param("id", incident.id())
+                .param("newStatus", Incident.Status.IN_PROGRESS.name())
+                .param("previousStatus", incident.status().name())
+                .query(INCIDENT).single();
+        jdbc.sql("""
+                INSERT INTO audit_events (event_type, actor_user_id, subject_incident_id, details)
+                VALUES ('INCIDENT_ACTIVATED', :actorId, :incidentId, jsonb_build_object(
+                    'previousStatus', CAST(:previousStatus AS text), 'newStatus', CAST(:newStatus AS text)))
+                """).param("actorId", actorId).param("incidentId", incident.id())
+                .param("previousStatus", incident.status().name()).param("newStatus", activated.status().name())
+                .update();
+        return activated;
+    }
+}
