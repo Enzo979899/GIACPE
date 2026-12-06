@@ -85,7 +85,8 @@ public class SecurityConfig {
                         .hasRole("GLOBAL_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/alerts", "/api/alerts/*")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
-                        .requestMatchers(HttpMethod.POST, "/api/alerts/*/confirmation", "/api/alerts/*/discard")
+                        .requestMatchers(HttpMethod.POST, "/api/alerts/*/confirmation", "/api/alerts/*/discard",
+                                "/api/incidents/*/activation")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
                         .anyRequest().denyAll()
                 )
