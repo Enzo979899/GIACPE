@@ -2,6 +2,7 @@ package dev.enzo.giacpe.alert.infrastructure.web;
 
 import dev.enzo.giacpe.TestcontainersConfiguration;
 import dev.enzo.giacpe.alert.application.port.AlertReviewRepository;
+import dev.enzo.giacpe.alert.application.port.IncidentActivationRepository;
 import dev.enzo.giacpe.alert.domain.model.Incident;
 import dev.enzo.giacpe.identity.domain.model.ActivationStatus;
 import dev.enzo.giacpe.identity.domain.model.User;
@@ -50,6 +51,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AlertReviewControllerIntegrationTest {
 
     private static final String ALERTS = "/api/alerts";
+    private static final String ACTIVATION = "/api/incidents/{id}/activation";
     private static final String PASSWORD = "SecurePassword123!";
 
     @Autowired private MockMvc mvc;
@@ -57,6 +59,7 @@ class AlertReviewControllerIntegrationTest {
     @Autowired private UserRepository users;
     @Autowired private PasswordEncoder passwords;
     @MockitoSpyBean private AlertReviewRepository reviews;
+    @MockitoSpyBean private IncidentActivationRepository activations;
 
     private final UUID zoneId = UUID.randomUUID();
     private final UUID cameraId = UUID.randomUUID();
@@ -244,6 +247,122 @@ class AlertReviewControllerIntegrationTest {
 
         assertEquals(0, jdbc.sql("SELECT count(*) FROM audit_events WHERE actor_user_id = :actor")
                 .param("actor", reviewers.getFirst()).query(Integer.class).single());
+    }
+
+    @Test
+    void centralCanActivateAnIncidentWithoutChangingAlertTracking() throws Exception {
+        MockHttpSession manager = login(UserRole.MANAGER);
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        UUID alert = pending(true);
+        history(alert, "Tracking in progress");
+        UUID incident = confirm(alert, admin);
+
+        mvc.perform(post(ACTIVATION, incident).session(manager).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(incident.toString()))
+                .andExpect(jsonPath("$.status").value("IN_PROGRESS"));
+        mvc.perform(post(ACTIVATION, incident).session(admin).with(csrf()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(containsString("IN_PROGRESS")));
+        assertEquals(reviewers.getFirst(), activationActor(incident));
+        assertEquals("IN_PROGRESS", incidentStatus(incident));
+        assertEquals("CONFIRMED", alertStatus(alert));
+        mvc.perform(get(ALERTS + "/{id}", alert).session(admin))
+                .andExpect(jsonPath("$.history.length()").value(1))
+                .andExpect(jsonPath("$.history[0].description").value("Tracking in progress"));
+
+        UUID second = confirm(pending(true), manager);
+        mvc.perform(post(ACTIVATION, second).session(admin).with(csrf()))
+                .andExpect(status().isOk());
+        assertEquals(reviewers.get(1), activationActor(second));
+    }
+
+    @Test
+    void activationRejectsInvalidRequestsAndInvalidTransitions() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        MockHttpSession officer = login(UserRole.FIELD_OFFICER);
+        UUID incident = confirm(pending(true), admin);
+
+        mvc.perform(post(ACTIVATION, incident).with(csrf())).andExpect(status().isUnauthorized());
+        mvc.perform(post(ACTIVATION, incident).session(officer).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(post(ACTIVATION, incident).session(admin)).andExpect(status().isForbidden());
+        mvc.perform(post(ACTIVATION, "invalid").session(admin).with(csrf())).andExpect(status().isBadRequest());
+        mvc.perform(post(ACTIVATION, UUID.randomUUID()).session(admin).with(csrf()))
+                .andExpect(status().isNotFound());
+        assertEquals("OPEN", incidentStatus(incident));
+
+        jdbc.sql("UPDATE incidents SET status = 'RESOLVED' WHERE id = :id").param("id", incident).update();
+        mvc.perform(post(ACTIVATION, incident).session(admin).with(csrf()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value(containsString("RESOLVED")));
+        assertEquals("RESOLVED", incidentStatus(incident));
+        assertEquals(0, activationCount(incident));
+    }
+
+    @Test
+    void concurrentActivationsApplyExactlyOnce() throws Exception {
+        MockHttpSession manager = login(UserRole.MANAGER);
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        UUID incident = confirm(pending(true), admin);
+        CyclicBarrier beforeLock = new CyclicBarrier(2);
+        doAnswer(invocation -> {
+            beforeLock.await(5, TimeUnit.SECONDS);
+            return invocation.callRealMethod();
+        }).when(activations).lock(incident);
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> mvc.perform(post(ACTIVATION, incident).session(manager).with(csrf()))
+                    .andReturn().getResponse().getStatus());
+            var second = executor.submit(() -> mvc.perform(post(ACTIVATION, incident).session(admin).with(csrf()))
+                    .andReturn().getResponse().getStatus());
+            int firstStatus = first.get(10, TimeUnit.SECONDS);
+            int secondStatus = second.get(10, TimeUnit.SECONDS);
+            assertEquals(List.of(200, 409), List.of(firstStatus, secondStatus).stream().sorted().toList());
+            assertEquals("IN_PROGRESS", incidentStatus(incident));
+            assertEquals(reviewers.get(firstStatus == 200 ? 0 : 1), activationActor(incident));
+        }
+    }
+
+    @Test
+    void failureAfterActivationWritesRollsBackStatusAndAudit() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        UUID incident = confirm(pending(true), admin);
+        doAnswer(invocation -> {
+            invocation.callRealMethod();
+            throw new IllegalStateException("Simulated failure after activation and audit writes");
+        }).when(activations).recordActivation(any(Incident.class), eq(reviewers.getFirst()));
+
+        assertThrows(jakarta.servlet.ServletException.class, () ->
+                mvc.perform(post(ACTIVATION, incident).session(admin).with(csrf())));
+        assertEquals("OPEN", incidentStatus(incident));
+        assertEquals(0, activationCount(incident));
+    }
+
+    private UUID confirm(UUID alert, MockHttpSession session) throws Exception {
+        mvc.perform(post(ALERTS + "/{id}/confirmation", alert).session(session).with(csrf()))
+                .andExpect(status().isCreated());
+        return jdbc.sql("SELECT id FROM incidents WHERE alert_id = :id")
+                .param("id", alert).query(UUID.class).single();
+    }
+
+    private String incidentStatus(UUID id) {
+        return jdbc.sql("SELECT status FROM incidents WHERE id = :id").param("id", id).query(String.class).single();
+    }
+
+    private int activationCount(UUID id) {
+        return jdbc.sql("""
+                SELECT count(*) FROM audit_events WHERE subject_incident_id = :id AND event_type = 'INCIDENT_ACTIVATED'
+                """).param("id", id).query(Integer.class).single();
+    }
+
+    private UUID activationActor(UUID id) {
+        assertEquals(1, activationCount(id));
+        return jdbc.sql("""
+                SELECT actor_user_id FROM audit_events
+                WHERE subject_incident_id = :id AND event_type = 'INCIDENT_ACTIVATED'
+                    AND occurred_at IS NOT NULL AND details->>'previousStatus' = 'OPEN'
+                    AND details->>'newStatus' = 'IN_PROGRESS'
+                """).param("id", id).query(UUID.class).single();
     }
 
     private void assertConcurrentDecisions(String secondAction) throws Exception {

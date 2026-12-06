@@ -11,12 +11,12 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Component
-public class ActiveAlertReviewerLookupService {
+public class ActiveCentralOperatorLookupService {
 
     private final UserRepository users;
     private final CurrentActor actor;
 
-    public ActiveAlertReviewerLookupService(UserRepository users, CurrentActor actor) {
+    public ActiveCentralOperatorLookupService(UserRepository users, CurrentActor actor) {
         this.users = users;
         this.actor = actor;
     }

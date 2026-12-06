@@ -1,6 +1,6 @@
 package dev.enzo.giacpe.alert.application;
 
-import dev.enzo.giacpe.alert.application.port.ActiveAlertReviewerLookup;
+import dev.enzo.giacpe.alert.application.port.ActiveCentralOperatorLookup;
 import dev.enzo.giacpe.alert.application.port.AlertReviewRepository;
 import dev.enzo.giacpe.alert.domain.model.Alert;
 import dev.enzo.giacpe.alert.domain.model.Incident;
@@ -19,9 +19,9 @@ import static dev.enzo.giacpe.shared.application.ApplicationException.Kind.*;
 public class AlertReviewService {
 
     private final AlertReviewRepository alerts;
-    private final ActiveAlertReviewerLookup reviewers;
+    private final ActiveCentralOperatorLookup reviewers;
 
-    public AlertReviewService(AlertReviewRepository alerts, ActiveAlertReviewerLookup reviewers) {
+    public AlertReviewService(AlertReviewRepository alerts, ActiveCentralOperatorLookup reviewers) {
         this.alerts = alerts;
         this.reviewers = reviewers;
     }
