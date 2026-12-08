@@ -24,6 +24,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -34,6 +35,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -336,6 +338,146 @@ class AlertReviewControllerIntegrationTest {
                 mvc.perform(post(ACTIVATION, incident).session(admin).with(csrf())));
         assertEquals("OPEN", incidentStatus(incident));
         assertEquals(0, activationCount(incident));
+    }
+
+    @Test
+    void centralAssignsOfficerAcrossZonesAndOnlyTheAssigneeCanRead() throws Exception {
+        MockHttpSession manager = login(UserRole.MANAGER);
+        MockHttpSession officer = login(UserRole.FIELD_OFFICER);
+        UUID officerId = reviewers.getLast();
+        MockHttpSession other = login(UserRole.FIELD_OFFICER);
+        UUID primaryZone = UUID.randomUUID();
+        jdbc.sql("INSERT INTO zones (id, name, status) VALUES (:id, 'South', 'ACTIVE')")
+                .param("id", primaryZone).update();
+        try {
+            jdbc.sql("UPDATE users SET primary_zone_id = :zone WHERE id = :id")
+                    .param("zone", primaryZone).param("id", officerId).update();
+            UUID incident = confirm(pending(true), manager);
+            UUID unassigned = confirm(pending(true), manager);
+
+            mvc.perform(get("/api/incidents").session(manager))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.id == '%s')]", incident).isNotEmpty());
+            mvc.perform(get("/api/incidents/{id}", incident).session(manager))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.responsibleOfficerId").value(nullValue()));
+            mvc.perform(get("/api/incidents/{id}", incident).session(officer))
+                    .andExpect(status().isNotFound());
+
+            mvc.perform(assign(incident, officerId, manager).with(csrf()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.responsibleOfficerId").value(officerId.toString()))
+                    .andExpect(jsonPath("$.status").value("OPEN"))
+                    .andExpect(jsonPath("$.maxPriority").value("HIGH"));
+
+            mvc.perform(get("/api/incidents/{id}", incident).session(officer))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.zoneId").value(zoneId.toString()));
+            mvc.perform(get("/api/incidents").session(officer))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(1))
+                    .andExpect(jsonPath("$[0].id").value(incident.toString()));
+            mvc.perform(get("/api/incidents/{id}", incident).session(other))
+                    .andExpect(status().isNotFound());
+            mvc.perform(get("/api/incidents/{id}", unassigned).session(officer))
+                    .andExpect(status().isNotFound());
+            mvc.perform(get("/api/incidents/{id}", incident))
+                    .andExpect(status().isUnauthorized());
+            mvc.perform(post(ACTIVATION, incident).session(manager).with(csrf()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.responsibleOfficerId").value(officerId.toString()));
+
+            assertEquals(primaryZone, jdbc.sql("SELECT primary_zone_id FROM users WHERE id = :id")
+                    .param("id", officerId).query(UUID.class).single());
+            assertEquals(1, jdbc.sql("""
+                    SELECT count(*) FROM audit_events
+                    WHERE event_type = 'INCIDENT_OFFICER_ASSIGNED' AND subject_incident_id = :incident
+                    AND actor_user_id = :actor AND occurred_at IS NOT NULL
+                    AND details ->> 'responsibleOfficerId' = :officer
+                    """).param("incident", incident).param("actor", reviewers.getFirst())
+                    .param("officer", officerId.toString()).query(Integer.class).single());
+        } finally {
+            jdbc.sql("UPDATE users SET primary_zone_id = NULL WHERE id = :id").param("id", officerId).update();
+            jdbc.sql("DELETE FROM zones WHERE id = :id").param("id", primaryZone).update();
+        }
+    }
+
+    @Test
+    void assignmentRequiresCentralSessionCsrfAndAnEligibleIncidentAndOfficer() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        MockHttpSession officer = login(UserRole.FIELD_OFFICER);
+        UUID officerId = reviewers.getLast();
+        UUID incident = confirm(pending(true), admin);
+        mvc.perform(post(ACTIVATION, incident).session(admin).with(csrf())).andExpect(status().isOk());
+
+        mvc.perform(assign(incident, officerId, null).with(csrf())).andExpect(status().isUnauthorized());
+        mvc.perform(assign(incident, officerId, officer).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(assign(incident, officerId, admin)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/incidents/{id}/assignment", incident).session(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(assign(UUID.randomUUID(), officerId, admin).with(csrf())).andExpect(status().isNotFound());
+        mvc.perform(assign(incident, reviewers.getFirst(), admin).with(csrf())).andExpect(status().isConflict());
+
+        jdbc.sql("UPDATE users SET enabled = false WHERE id = :id").param("id", officerId).update();
+        mvc.perform(assign(incident, officerId, admin).with(csrf())).andExpect(status().isConflict());
+        jdbc.sql("UPDATE users SET enabled = true WHERE id = :id").param("id", officerId).update();
+
+        mvc.perform(assign(incident, officerId, admin).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("IN_PROGRESS"));
+        mvc.perform(assign(incident, officerId, admin).with(csrf()))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+
+        UUID resolved = confirm(pending(true), admin);
+        jdbc.sql("UPDATE incidents SET status = 'RESOLVED' WHERE id = :id").param("id", resolved).update();
+        mvc.perform(assign(resolved, officerId, admin).with(csrf())).andExpect(status().isConflict());
+    }
+
+    @Test
+    void competingAssignmentsWriteOneOfficerAndOneAuditEvent() throws Exception {
+        MockHttpSession manager = login(UserRole.MANAGER);
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        login(UserRole.FIELD_OFFICER);
+        UUID firstOfficer = reviewers.getLast();
+        login(UserRole.FIELD_OFFICER);
+        UUID secondOfficer = reviewers.getLast();
+        UUID incident = confirm(pending(true), manager);
+        var start = new CyclicBarrier(2);
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return mvc.perform(assign(incident, firstOfficer, manager).with(csrf()))
+                        .andReturn().getResponse().getStatus();
+            });
+            var second = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return mvc.perform(assign(incident, secondOfficer, admin).with(csrf()))
+                        .andReturn().getResponse().getStatus();
+            });
+            int firstStatus = first.get(10, TimeUnit.SECONDS);
+            int secondStatus = second.get(10, TimeUnit.SECONDS);
+            assertEquals(List.of(200, 409), java.util.stream.Stream.of(firstStatus, secondStatus).sorted().toList());
+            UUID winner = firstStatus == 200 ? firstOfficer : secondOfficer;
+            UUID actor = reviewers.get(firstStatus == 200 ? 0 : 1);
+            assertEquals(winner, jdbc.sql("SELECT responsible_officer_id FROM incidents WHERE id = :id")
+                    .param("id", incident).query(UUID.class).single());
+            assertEquals(actor, jdbc.sql("""
+                    SELECT actor_user_id FROM audit_events
+                    WHERE event_type = 'INCIDENT_OFFICER_ASSIGNED' AND subject_incident_id = :id
+                    """).param("id", incident).query(UUID.class).single());
+        }
+    }
+
+    private MockHttpServletRequestBuilder assign(UUID incident, UUID officerId, MockHttpSession session) {
+        var request = post("/api/incidents/{id}/assignment", incident)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"officerId":"%s"}
+                        """.formatted(officerId));
+        return session == null ? request : request.session(session);
     }
 
     private UUID confirm(UUID alert, MockHttpSession session) throws Exception {

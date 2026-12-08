@@ -44,7 +44,7 @@ public class AlertReviewService {
         UUID reviewerId = reviewerId();
         Alert alert = decide(id, Alert.Status.CONFIRMED, reviewerId, justification);
         Incident incident = new Incident(UUID.randomUUID(), alert.id(), alert.cameraId(), alert.zoneId(),
-                alert.maxPriority(), Incident.Status.OPEN);
+                alert.maxPriority(), Incident.Status.OPEN, null);
         alerts.openIncident(incident, reviewerId);
         return incident;
     }
