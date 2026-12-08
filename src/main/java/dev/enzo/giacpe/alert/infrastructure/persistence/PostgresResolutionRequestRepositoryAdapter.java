@@ -8,6 +8,10 @@ import org.springframework.stereotype.Repository;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Optional;
+import java.util.UUID;
+
+import static dev.enzo.giacpe.alert.domain.model.ResolutionRequest.Status.CANCELLED;
+import static dev.enzo.giacpe.alert.domain.model.ResolutionRequest.Status.REJECTED;
 
 @Repository
 public class PostgresResolutionRequestRepositoryAdapter implements ResolutionRequestRepository {
@@ -43,5 +47,33 @@ public class PostgresResolutionRequestRepositoryAdapter implements ResolutionReq
                         request.description(), request.reason(),
                         rs.getObject("occurred_at", OffsetDateTime.class).toInstant(), request.status()))
                 .optional();
+    }
+
+    @Override
+    public boolean rejectPending(UUID incidentId, UUID requestId, UUID actorId, String reason) {
+        return transitionPending(incidentId, requestId, actorId, reason, REJECTED);
+    }
+
+    @Override
+    public void cancelPending(UUID incidentId, UUID actorId, String reason) {
+        transitionPending(incidentId, null, actorId, reason, CANCELLED);
+    }
+
+    private boolean transitionPending(UUID incidentId, UUID requestId, UUID actorId, String reason,
+                                      ResolutionRequest.Status status) {
+        return jdbc.sql("""
+                WITH transitioned AS (
+                    UPDATE resolution_requests SET status = :status
+                    WHERE incident_id = :incident AND status = 'PENDING'
+                      AND (CAST(:requestId AS uuid) IS NULL OR id = :requestId)
+                    RETURNING id, incident_id, status
+                )
+                INSERT INTO audit_events (event_type, actor_user_id, subject_incident_id, details)
+                SELECT 'RESOLUTION_REQUEST_' || status, :actor, incident_id,
+                       jsonb_build_object('resolutionRequestId', id, 'status', status, 'reason', CAST(:reason AS text))
+                FROM transitioned
+                """).param("incident", incidentId).param("requestId", requestId)
+                .param("status", status.name()).param("actor", actorId).param("reason", reason)
+                .update() == 1;
     }
 }
