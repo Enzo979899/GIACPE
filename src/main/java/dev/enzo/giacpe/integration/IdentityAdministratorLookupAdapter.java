@@ -8,7 +8,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Component
-public class IdentityAdministratorLookupAdapter implements ActiveAdministratorLookup {
+public class IdentityAdministratorLookupAdapter implements ActiveAdministratorLookup,
+        dev.enzo.giacpe.alert.application.port.ActiveGlobalAdministratorLookup {
 
     private final ActiveGlobalAdministratorLookup administrators;
 
