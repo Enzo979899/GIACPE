@@ -54,6 +54,10 @@ class AlertReviewControllerIntegrationTest {
 
     private static final String ALERTS = "/api/alerts";
     private static final String ACTIVATION = "/api/incidents/{id}/activation";
+    private static final String RESOLUTION_REQUESTS = "/api/incidents/{id}/resolution-requests";
+    private static final String RESOLUTION_BODY = """
+            {"description":"  Patrol checked the area  ","reason":"No further activity"}
+            """;
     private static final String PASSWORD = "SecurePassword123!";
 
     @Autowired private MockMvc mvc;
@@ -85,6 +89,8 @@ class AlertReviewControllerIntegrationTest {
                     DELETE FROM audit_events WHERE subject_alert_id = :id
                     OR subject_incident_id IN (SELECT id FROM incidents WHERE alert_id = :id)
                     """).param("id", alert).update();
+            jdbc.sql("DELETE FROM resolution_requests WHERE incident_id IN (SELECT id FROM incidents WHERE alert_id = :id)")
+                    .param("id", alert).update();
             jdbc.sql("DELETE FROM alert_history WHERE alert_id = :id").param("id", alert).update();
             // The incident and the confirmed alert must disappear together.
             jdbc.sql("""
@@ -469,6 +475,121 @@ class AlertReviewControllerIntegrationTest {
                     WHERE event_type = 'INCIDENT_OFFICER_ASSIGNED' AND subject_incident_id = :id
                     """).param("id", incident).query(UUID.class).single());
         }
+    }
+
+    @Test
+    void responsibleOfficerSubmitsAndPreviousRequestsRemainInHistory() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        MockHttpSession officer = login(UserRole.FIELD_OFFICER);
+        UUID officerId = reviewers.getLast();
+        UUID incident = confirm(pending(true), admin);
+        mvc.perform(assign(incident, officerId, admin).with(csrf())).andExpect(status().isOk());
+        mvc.perform(post(ACTIVATION, incident).session(admin).with(csrf())).andExpect(status().isOk());
+
+        mvc.perform(submission(incident, officer).with(csrf()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").isNotEmpty())
+                .andExpect(jsonPath("$.authorId").value(officerId.toString()))
+                .andExpect(jsonPath("$.incidentId").value(incident.toString()))
+                .andExpect(jsonPath("$.description").value("Patrol checked the area"))
+                .andExpect(jsonPath("$.reason").value("No further activity"))
+                .andExpect(jsonPath("$.submittedAt").isNotEmpty())
+                .andExpect(jsonPath("$.status").value("PENDING"));
+        assertEquals("IN_PROGRESS", incidentStatus(incident));
+        assertEquals(1, submissionAuditCount(incident));
+        mvc.perform(submission(incident, admin).with(csrf()))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+
+        jdbc.sql("UPDATE resolution_requests SET status = 'REJECTED' WHERE incident_id = :id")
+                .param("id", incident).update();
+        mvc.perform(submission(incident, officer).with(csrf())).andExpect(status().isCreated());
+        assertEquals(List.of("PENDING", "REJECTED"), jdbc.sql("""
+                SELECT status FROM resolution_requests WHERE incident_id = :id ORDER BY status
+                """).param("id", incident).query(String.class).list());
+        assertEquals(2, submissionAuditCount(incident));
+    }
+
+    @Test
+    void submissionRequiresSessionCsrfAssignedOfficerOrAdminAndAnInProgressIncident() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        UUID adminId = reviewers.getLast();
+        MockHttpSession manager = login(UserRole.MANAGER);
+        MockHttpSession officer = login(UserRole.FIELD_OFFICER);
+        MockHttpSession other = login(UserRole.FIELD_OFFICER);
+        UUID incident = confirm(pending(true), admin);
+        mvc.perform(assign(incident, reviewers.get(reviewers.size() - 2), admin).with(csrf()))
+                .andExpect(status().isOk());
+
+        mvc.perform(post(RESOLUTION_REQUESTS, incident).with(csrf())).andExpect(status().isUnauthorized());
+        mvc.perform(submission(incident, officer)).andExpect(status().isForbidden());
+        mvc.perform(submission(incident, manager).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(submission(incident, other).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(submission(incident, officer).with(csrf())).andExpect(status().isConflict());
+        mvc.perform(submission(incident, admin).with(csrf())).andExpect(status().isConflict());
+        mvc.perform(post(ACTIVATION, incident).session(admin).with(csrf())).andExpect(status().isOk());
+        mvc.perform(submission(incident, other).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(submission(incident, officer).content("""
+                {"description":" ","reason":"Control confirmed"}
+                """).with(csrf())).andExpect(status().isBadRequest());
+        mvc.perform(submission(incident, admin).content("""
+                {"description":"Patrol complete"}
+                """).with(csrf())).andExpect(status().isBadRequest());
+        mvc.perform(submission(UUID.randomUUID(), admin).with(csrf())).andExpect(status().isNotFound());
+        assertEquals(0, submissionAuditCount(incident));
+
+        mvc.perform(submission(incident, admin).with(csrf())).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.authorId").value(adminId.toString()));
+
+        UUID resolved = confirm(pending(true), admin);
+        jdbc.sql("UPDATE incidents SET status = 'RESOLVED' WHERE id = :id").param("id", resolved).update();
+        mvc.perform(submission(resolved, admin).with(csrf())).andExpect(status().isConflict());
+    }
+
+    @Test
+    void competingSubmissionsCreateOnePendingRequestAndOneAuditEvent() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        MockHttpSession officer = login(UserRole.FIELD_OFFICER);
+        UUID incident = confirm(pending(true), admin);
+        mvc.perform(assign(incident, reviewers.getLast(), admin).with(csrf())).andExpect(status().isOk());
+        mvc.perform(post(ACTIVATION, incident).session(admin).with(csrf())).andExpect(status().isOk());
+        var start = new CyclicBarrier(2);
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return mvc.perform(submission(incident, officer).with(csrf())).andReturn().getResponse().getStatus();
+            });
+            var second = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return mvc.perform(submission(incident, admin).with(csrf())).andReturn().getResponse().getStatus();
+            });
+            assertEquals(List.of(201, 409), java.util.stream.Stream.of(
+                    first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)).sorted().toList());
+        }
+
+        assertEquals("IN_PROGRESS", incidentStatus(incident));
+        assertEquals(1, submissionAuditCount(incident));
+        assertEquals(1, jdbc.sql("""
+                SELECT count(*) FROM resolution_requests WHERE incident_id = :id AND status = 'PENDING'
+                """).param("id", incident).query(Integer.class).single());
+        assertThrows(DataIntegrityViolationException.class, () -> jdbc.sql("""
+                INSERT INTO resolution_requests (id, incident_id, author_id, description, reason, submitted_at, status)
+                SELECT :duplicate, incident_id, author_id, description, reason, submitted_at, status
+                FROM resolution_requests WHERE incident_id = :id
+                """).param("duplicate", UUID.randomUUID()).param("id", incident).update());
+    }
+
+    private MockHttpServletRequestBuilder submission(UUID incident, MockHttpSession session) {
+        return post(RESOLUTION_REQUESTS, incident).session(session)
+                .contentType(MediaType.APPLICATION_JSON).content(RESOLUTION_BODY);
+    }
+
+    private int submissionAuditCount(UUID incident) {
+        return jdbc.sql("""
+                SELECT count(*) FROM audit_events
+                WHERE subject_incident_id = :id AND event_type = 'RESOLUTION_REQUEST_SUBMITTED'
+                """).param("id", incident).query(Integer.class).single();
     }
 
     private MockHttpServletRequestBuilder assign(UUID incident, UUID officerId, MockHttpSession session) {
