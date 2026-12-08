@@ -4,9 +4,11 @@ import dev.enzo.giacpe.alert.application.IncidentAssignmentService;
 import dev.enzo.giacpe.alert.application.IncidentQueryService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -42,4 +44,14 @@ public class IncidentController {
     }
 
     public record AssignmentRequest(@NotNull UUID officerId) {}
+
+    @PutMapping("/{id}/assignment")
+    public IncidentResponse reassign(@PathVariable UUID id, @Valid @RequestBody AssignmentRequest request) {
+        return IncidentResponse.from(assignments.reassign(id, request.officerId()));
+    }
+
+    @DeleteMapping("/{id}/assignment")
+    public IncidentResponse remove(@PathVariable UUID id) {
+        return IncidentResponse.from(assignments.remove(id));
+    }
 }
