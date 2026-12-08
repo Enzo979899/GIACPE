@@ -1,5 +1,6 @@
 package dev.enzo.giacpe.alert.application;
 
+import dev.enzo.giacpe.alert.application.port.ActiveCentralOperatorLookup;
 import dev.enzo.giacpe.alert.application.port.ActiveGlobalAdministratorLookup;
 import dev.enzo.giacpe.alert.application.port.FieldOfficerLookup;
 import dev.enzo.giacpe.alert.application.port.IncidentLock;
@@ -25,13 +26,16 @@ public class ResolutionRequestService {
     private final ResolutionRequestRepository requests;
     private final ActiveGlobalAdministratorLookup administrators;
     private final FieldOfficerLookup officers;
+    private final ActiveCentralOperatorLookup operators;
 
     public ResolutionRequestService(IncidentLock incidents, ResolutionRequestRepository requests,
-                                    ActiveGlobalAdministratorLookup administrators, FieldOfficerLookup officers) {
+                                    ActiveGlobalAdministratorLookup administrators, FieldOfficerLookup officers,
+                                    ActiveCentralOperatorLookup operators) {
         this.incidents = incidents;
         this.requests = requests;
         this.administrators = administrators;
         this.officers = officers;
+        this.operators = operators;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -53,8 +57,29 @@ public class ResolutionRequestService {
         if (incident.status() != Incident.Status.IN_PROGRESS) {
             throw new ApplicationException(CONFLICT, "Incident must be in progress to request resolution");
         }
+        if (incident.responsibleOfficerId() == null) {
+            throw new ApplicationException(CONFLICT, "Assign a responsible officer before requesting resolution");
+        }
 
         return requests.recordSubmission(ResolutionRequest.submit(incident.id(), author, description, reason, Instant.now()))
                 .orElseThrow(() -> new ApplicationException(CONFLICT, "Incident already has a pending resolution request"));
+    }
+
+    @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void reject(UUID incidentId, UUID requestId, String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new ApplicationException(INVALID_INPUT, "Rejection reason is required");
+        }
+        UUID actorId = operators.currentId()
+                .orElseThrow(() -> new ApplicationException(FORBIDDEN, "Active central operator required"));
+        Incident incident = incidents.lock(incidentId)
+                .orElseThrow(() -> new ApplicationException(NOT_FOUND, "Incident not found"));
+        if (incident.status() != Incident.Status.IN_PROGRESS) {
+            throw new ApplicationException(CONFLICT, "Incident must be in progress to reject resolution");
+        }
+        if (!requests.rejectPending(incidentId, requestId, actorId, reason.strip())) {
+            throw new ApplicationException(CONFLICT, "Resolution request must be pending for this incident");
+        }
     }
 }
