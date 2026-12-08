@@ -1,0 +1,38 @@
+package dev.enzo.giacpe.alert.infrastructure.web;
+
+import dev.enzo.giacpe.alert.application.ResolutionRequestService;
+import dev.enzo.giacpe.alert.domain.model.ResolutionRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.time.Instant;
+import java.util.UUID;
+
+@RestController
+public class ResolutionRequestController {
+
+    private final ResolutionRequestService requests;
+
+    public ResolutionRequestController(ResolutionRequestService requests) {
+        this.requests = requests;
+    }
+
+    @PostMapping("/api/incidents/{id}/resolution-requests")
+    @ResponseStatus(HttpStatus.CREATED)
+    public SubmissionResponse submit(@PathVariable UUID id, @Valid @RequestBody SubmissionRequest request) {
+        ResolutionRequest submitted = requests.submit(id, request.description(), request.reason());
+        return new SubmissionResponse(submitted.id(), submitted.incidentId(), submitted.authorId(),
+                submitted.description(), submitted.reason(), submitted.submittedAt(), submitted.status());
+    }
+
+    public record SubmissionRequest(@NotBlank String description, @NotBlank String reason) {}
+
+    public record SubmissionResponse(UUID id, UUID incidentId, UUID authorId, String description, String reason,
+                                     Instant submittedAt, ResolutionRequest.Status status) {}
+}
