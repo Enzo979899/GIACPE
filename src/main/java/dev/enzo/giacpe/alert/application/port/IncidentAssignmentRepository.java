@@ -6,5 +6,5 @@ import java.util.UUID;
 
 public interface IncidentAssignmentRepository extends IncidentLock {
 
-    Incident recordAssignment(UUID incidentId, UUID officerId, UUID actorId);
+    Incident recordAssignment(Incident incident, UUID officerId, UUID actorId);
 }

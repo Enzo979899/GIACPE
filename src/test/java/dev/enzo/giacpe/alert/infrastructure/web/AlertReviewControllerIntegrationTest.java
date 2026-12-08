@@ -42,8 +42,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest
@@ -55,6 +57,7 @@ class AlertReviewControllerIntegrationTest {
     private static final String ALERTS = "/api/alerts";
     private static final String ACTIVATION = "/api/incidents/{id}/activation";
     private static final String RESOLUTION_REQUESTS = "/api/incidents/{id}/resolution-requests";
+    private static final String ASSIGNMENT = "/api/incidents/{id}/assignment";
     private static final String RESOLUTION_BODY = """
             {"description":"  Patrol checked the area  ","reason":"No further activity"}
             """;
@@ -501,9 +504,25 @@ class AlertReviewControllerIntegrationTest {
                 .andExpect(status().isConflict())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
 
-        jdbc.sql("UPDATE resolution_requests SET status = 'REJECTED' WHERE incident_id = :id")
-                .param("id", incident).update();
+        UUID request = pendingRequestId(incident);
+        MockHttpSession manager = login(UserRole.MANAGER);
+        UUID managerId = reviewers.getLast();
+        mvc.perform(rejection(incident, request, officer, "More details required").with(csrf()))
+                .andExpect(status().isForbidden());
+        mvc.perform(rejection(incident, request, manager, "  ").with(csrf()))
+                .andExpect(status().isBadRequest());
+        mvc.perform(rejection(incident, request, manager, "  More details required  ").with(csrf()))
+                .andExpect(status().isNoContent());
+        assertEquals("IN_PROGRESS", incidentStatus(incident));
+        assertEquals("More details required", transitionReason(incident, request, managerId, "REJECTED"));
         mvc.perform(submission(incident, officer).with(csrf())).andExpect(status().isCreated());
+        mvc.perform(rejection(incident, request, admin, "Do not affect the new request").with(csrf()))
+                .andExpect(status().isConflict());
+        assertEquals(1, jdbc.sql("""
+                SELECT count(*) FROM resolution_requests
+                WHERE id = :id AND author_id = :author
+                  AND description = 'Patrol checked the area' AND reason = 'No further activity'
+                """).param("id", request).param("author", officerId).query(Integer.class).single());
         assertEquals(List.of("PENDING", "REJECTED"), jdbc.sql("""
                 SELECT status FROM resolution_requests WHERE incident_id = :id ORDER BY status
                 """).param("id", incident).query(String.class).list());
@@ -547,6 +566,112 @@ class AlertReviewControllerIntegrationTest {
     }
 
     @Test
+    void centralChangesAndRemovesAssignmentsAndCancelsPendingRequests() throws Exception {
+        MockHttpSession manager = login(UserRole.MANAGER);
+        UUID managerId = reviewers.getLast();
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        UUID adminId = reviewers.getLast();
+        MockHttpSession first = login(UserRole.FIELD_OFFICER);
+        UUID firstId = reviewers.getLast();
+        MockHttpSession second = login(UserRole.FIELD_OFFICER);
+        UUID secondId = reviewers.getLast();
+        UUID incident = confirm(pending(true), manager);
+
+        mvc.perform(assign(incident, firstId, manager).with(csrf())).andExpect(status().isOk());
+        mvc.perform(reassign(incident, secondId, manager).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("OPEN"));
+        mvc.perform(delete(ASSIGNMENT, incident).session(manager).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("OPEN"));
+        mvc.perform(assign(incident, firstId, manager).with(csrf())).andExpect(status().isOk());
+        mvc.perform(post(ACTIVATION, incident).session(manager).with(csrf())).andExpect(status().isOk());
+
+        mvc.perform(submission(incident, admin).with(csrf())).andExpect(status().isCreated());
+        UUID firstRequest = pendingRequestId(incident);
+        mvc.perform(reassign(incident, secondId, first).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(reassign(incident, firstId, manager).with(csrf())).andExpect(status().isConflict());
+        mvc.perform(reassign(incident, secondId, manager).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("IN_PROGRESS"))
+                .andExpect(jsonPath("$.maxPriority").value("HIGH"))
+                .andExpect(jsonPath("$.responsibleOfficerId").value(secondId.toString()));
+        assertEquals("Responsible officer reassigned", transitionReason(incident, firstRequest, managerId, "CANCELLED"));
+        mvc.perform(rejection(incident, firstRequest, admin, "Too late").with(csrf())).andExpect(status().isConflict());
+        mvc.perform(submission(incident, first).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(submission(incident, second).with(csrf())).andExpect(status().isCreated());
+        UUID secondRequest = pendingRequestId(incident);
+
+        mvc.perform(delete(ASSIGNMENT, incident).session(admin).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("IN_PROGRESS"))
+                .andExpect(jsonPath("$.responsibleOfficerId").value(nullValue()));
+        assertEquals("Responsible officer removed", transitionReason(incident, secondRequest, adminId, "CANCELLED"));
+        mvc.perform(submission(incident, admin).with(csrf())).andExpect(status().isConflict());
+        assertEquals(List.of("CANCELLED", "CANCELLED"), jdbc.sql("""
+                SELECT status FROM resolution_requests WHERE incident_id = :id
+                """).param("id", incident).query(String.class).list());
+    }
+
+    @Test
+    void concurrentRejectionAndRemovalProduceOneTerminalTransition() throws Exception {
+        MockHttpSession manager = login(UserRole.MANAGER);
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        login(UserRole.FIELD_OFFICER);
+        UUID incident = confirm(pending(true), manager);
+        mvc.perform(assign(incident, reviewers.getLast(), manager).with(csrf())).andExpect(status().isOk());
+        mvc.perform(post(ACTIVATION, incident).session(manager).with(csrf())).andExpect(status().isOk());
+        mvc.perform(submission(incident, admin).with(csrf())).andExpect(status().isCreated());
+        UUID request = pendingRequestId(incident);
+        var start = new CyclicBarrier(2);
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var removal = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return mvc.perform(delete(ASSIGNMENT, incident).session(admin).with(csrf()))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.responsibleOfficerId").value(nullValue()));
+            });
+            var rejection = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return mvc.perform(rejection(incident, request, manager, "More details required").with(csrf()))
+                        .andReturn().getResponse().getStatus();
+            });
+            removal.get(10, TimeUnit.SECONDS);
+            int rejectionStatus = rejection.get(10, TimeUnit.SECONDS);
+            String finalStatus = jdbc.sql("SELECT status FROM resolution_requests WHERE id = :id")
+                    .param("id", request).query(String.class).single();
+            assertEquals(rejectionStatus == 204 ? "REJECTED" : "CANCELLED", finalStatus);
+            assertEquals("REJECTED".equals(finalStatus) ? 204 : 409, rejectionStatus);
+            assertEquals("IN_PROGRESS", incidentStatus(incident));
+            assertEquals(List.of("RESOLUTION_REQUEST_" + finalStatus), jdbc.sql("""
+                    SELECT event_type FROM audit_events WHERE subject_incident_id = :incident
+                      AND details->>'resolutionRequestId' = :request AND event_type <> 'RESOLUTION_REQUEST_SUBMITTED'
+                    """).param("incident", incident).param("request", request.toString()).query(String.class).list());
+        }
+    }
+
+    @Test
+    void adminCanSubmitOnlyAfterAnOfficerIsAssigned() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        UUID adminId = reviewers.getLast();
+        login(UserRole.FIELD_OFFICER);
+        UUID officerId = reviewers.getLast();
+        UUID incident = confirm(pending(true), admin);
+        mvc.perform(post(ACTIVATION, incident).session(admin).with(csrf())).andExpect(status().isOk());
+
+        mvc.perform(submission(incident, admin).with(csrf()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("Assign a responsible officer before requesting resolution"));
+        assertEquals(0, submissionAuditCount(incident));
+        assertEquals(0, jdbc.sql("SELECT count(*) FROM resolution_requests WHERE incident_id = :id")
+                .param("id", incident).query(Integer.class).single());
+
+        mvc.perform(assign(incident, officerId, admin).with(csrf())).andExpect(status().isOk());
+        mvc.perform(submission(incident, admin).with(csrf()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.authorId").value(adminId.toString()));
+        assertEquals(officerId, jdbc.sql("SELECT responsible_officer_id FROM incidents WHERE id = :id")
+                .param("id", incident).query(UUID.class).single());
+        assertEquals(1, submissionAuditCount(incident));
+    }
+
+    @Test
     void competingSubmissionsCreateOnePendingRequestAndOneAuditEvent() throws Exception {
         MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
         MockHttpSession officer = login(UserRole.FIELD_OFFICER);
@@ -585,6 +710,33 @@ class AlertReviewControllerIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON).content(RESOLUTION_BODY);
     }
 
+    private UUID pendingRequestId(UUID incident) {
+        return jdbc.sql("SELECT id FROM resolution_requests WHERE incident_id = :id AND status = 'PENDING'")
+                .param("id", incident).query(UUID.class).single();
+    }
+
+    private String transitionReason(UUID incident, UUID request, UUID actor, String status) {
+        return jdbc.sql("""
+                SELECT details->>'reason' FROM audit_events
+                WHERE subject_incident_id = :incident AND actor_user_id = :actor
+                  AND event_type = :event AND details->>'resolutionRequestId' = :request
+                """).param("incident", incident).param("actor", actor).param("event", "RESOLUTION_REQUEST_" + status)
+                .param("request", request.toString()).query(String.class).single();
+    }
+
+    private MockHttpServletRequestBuilder rejection(UUID incident, UUID request, MockHttpSession session, String reason) {
+        return post(RESOLUTION_REQUESTS + "/{requestId}/rejection", incident, request).session(session)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"reason":"%s"}
+                        """.formatted(reason));
+    }
+
+    private MockHttpServletRequestBuilder reassign(UUID incident, UUID officerId, MockHttpSession session) {
+        return put(ASSIGNMENT, incident).session(session).contentType(MediaType.APPLICATION_JSON).content("""
+                {"officerId":"%s"}
+                """.formatted(officerId));
+    }
+
     private int submissionAuditCount(UUID incident) {
         return jdbc.sql("""
                 SELECT count(*) FROM audit_events
@@ -593,7 +745,7 @@ class AlertReviewControllerIntegrationTest {
     }
 
     private MockHttpServletRequestBuilder assign(UUID incident, UUID officerId, MockHttpSession session) {
-        var request = post("/api/incidents/{id}/assignment", incident)
+        var request = post(ASSIGNMENT, incident)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"officerId":"%s"}

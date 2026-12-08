@@ -33,6 +33,15 @@ public class ResolutionRequestController {
 
     public record SubmissionRequest(@NotBlank String description, @NotBlank String reason) {}
 
+    @PostMapping("/api/incidents/{id}/resolution-requests/{requestId}/rejection")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void reject(@PathVariable UUID id, @PathVariable UUID requestId,
+                       @Valid @RequestBody RejectionRequest request) {
+        requests.reject(id, requestId, request.reason());
+    }
+
+    public record RejectionRequest(@NotBlank String reason) {}
+
     public record SubmissionResponse(UUID id, UUID incidentId, UUID authorId, String description, String reason,
                                      Instant submittedAt, ResolutionRequest.Status status) {}
 }
