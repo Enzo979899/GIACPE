@@ -10,7 +10,11 @@ public record Incident(UUID id, UUID alertId, UUID cameraId, UUID zoneId, Alert.
     }
 
     public boolean canAssignOfficer() {
-        return responsibleOfficerId == null && (status == Status.OPEN || status == Status.IN_PROGRESS);
+        return responsibleOfficerId == null && isActive();
+    }
+
+    public boolean isActive() {
+        return status == Status.OPEN || status == Status.IN_PROGRESS;
     }
 
     public enum Status {
