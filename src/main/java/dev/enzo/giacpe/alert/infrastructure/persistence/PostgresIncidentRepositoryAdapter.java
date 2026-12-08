@@ -60,17 +60,25 @@ public class PostgresIncidentRepositoryAdapter implements IncidentActivationRepo
     }
 
     @Override
-    public Incident recordAssignment(UUID incidentId, UUID officerId, UUID actorId) {
+    public Incident recordAssignment(Incident incident, UUID officerId, UUID actorId) {
         Incident assigned = jdbc.sql("""
                 UPDATE incidents SET responsible_officer_id = :officerId
                 WHERE id = :id
                 RETURNING id, alert_id, camera_id, zone_id, max_priority, status, responsible_officer_id
-                """).param("id", incidentId).param("officerId", officerId).query(INCIDENT).single();
+                """).param("id", incident.id()).param("officerId", officerId).query(INCIDENT).single();
+        String eventType = "INCIDENT_OFFICER_ASSIGNED";
+        if (officerId == null) {
+            eventType = "INCIDENT_OFFICER_REMOVED";
+        } else if (incident.responsibleOfficerId() != null) {
+            eventType = "INCIDENT_OFFICER_REASSIGNED";
+        }
         jdbc.sql("""
                 INSERT INTO audit_events (event_type, actor_user_id, subject_incident_id, details)
-                VALUES ('INCIDENT_OFFICER_ASSIGNED', :actorId, :incidentId, jsonb_build_object(
+                VALUES (:eventType, :actorId, :incidentId, jsonb_build_object(
+                    'previousResponsibleOfficerId', CAST(:previousOfficerId AS text),
                     'responsibleOfficerId', CAST(:officerId AS text)))
-                """).param("actorId", actorId).param("incidentId", incidentId)
+                """).param("eventType", eventType).param("actorId", actorId).param("incidentId", incident.id())
+                .param("previousOfficerId", incident.responsibleOfficerId())
                 .param("officerId", officerId).update();
         return assigned;
     }
