@@ -11,6 +11,8 @@ import dev.enzo.giacpe.identity.domain.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -607,6 +609,160 @@ class AlertReviewControllerIntegrationTest {
         assertEquals(List.of("CANCELLED", "CANCELLED"), jdbc.sql("""
                 SELECT status FROM resolution_requests WHERE incident_id = :id
                 """).param("id", incident).query(String.class).list());
+    }
+
+    @Test
+    void approvalResolvesPendingRequestAndRecordsActorDateAndPendingReport() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        MockHttpSession manager = login(UserRole.MANAGER);
+        UUID managerId = reviewers.getLast();
+        MockHttpSession officer = login(UserRole.FIELD_OFFICER);
+        UUID incident = incidentWithPendingRequest(admin);
+        UUID request = pendingRequestId(incident);
+
+        mvc.perform(approval(incident, request, officer).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(approval(incident, UUID.randomUUID(), manager).with(csrf())).andExpect(status().isConflict());
+        mvc.perform(approval(incident, request, manager).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(approval(incident, request, admin).with(csrf())).andExpect(status().isConflict());
+        mvc.perform(get("/api/incidents/{id}", incident).session(manager))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("RESOLVED"))
+                .andExpect(jsonPath("$.humanReportStatus").value("PENDING"));
+        assertEquals(List.of("RESOLUTION_REQUEST_APPROVED"), terminalRequestEvents(incident, request));
+        assertEquals(1, jdbc.sql("""
+                SELECT count(*) FROM audit_events
+                WHERE subject_incident_id = :incident AND actor_user_id = :actor
+                  AND event_type = 'INCIDENT_RESOLVED' AND occurred_at IS NOT NULL
+                  AND details->>'mode' = 'NORMAL' AND details->>'resolutionRequestId' = :request
+                """).param("incident", incident).param("actor", managerId)
+                .param("request", request.toString()).query(Integer.class).single());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void exceptionalClosureWorksWithoutAssignmentOrRequest(boolean activated) throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        MockHttpSession manager = login(UserRole.MANAGER);
+        UUID managerId = reviewers.getLast();
+        UUID incident = confirm(pending(true), admin);
+        if (activated) {
+            mvc.perform(post(ACTIVATION, incident).session(admin).with(csrf())).andExpect(status().isOk());
+        }
+        mvc.perform(exceptionalClosure(incident, manager, "Verified remotely").with(csrf()))
+                .andExpect(status().isForbidden());
+        jdbc.sql("INSERT INTO exceptional_incident_closure_grants (user_id) VALUES (:user)")
+                .param("user", managerId).update();
+        mvc.perform(exceptionalClosure(incident, manager, "  ").with(csrf())).andExpect(status().isBadRequest());
+        mvc.perform(exceptionalClosure(incident, manager, "  Verified remotely  ").with(csrf()))
+                .andExpect(status().isNoContent());
+        mvc.perform(exceptionalClosure(incident, admin, "Duplicate").with(csrf())).andExpect(status().isConflict());
+        assertEquals("RESOLVED", incidentStatus(incident));
+        assertEquals(1, jdbc.sql("""
+                SELECT count(*) FROM audit_events
+                WHERE subject_incident_id = :incident AND actor_user_id = :actor
+                  AND event_type = 'INCIDENT_RESOLVED' AND occurred_at IS NOT NULL
+                  AND details->>'mode' = 'EXCEPTIONAL' AND details->>'reason' = 'Verified remotely'
+                """).param("incident", incident).param("actor", managerId).query(Integer.class).single());
+    }
+
+    @Test
+    void exceptionalClosureCancelsPendingRequestAndPreservesItsContents() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        UUID adminId = reviewers.getLast();
+        UUID incident = incidentWithPendingRequest(admin);
+        UUID request = pendingRequestId(incident);
+
+        mvc.perform(exceptionalClosure(incident, admin, "Verified remotely").with(csrf()))
+                .andExpect(status().isNoContent());
+        mvc.perform(approval(incident, request, admin).with(csrf())).andExpect(status().isConflict());
+        mvc.perform(rejection(incident, request, admin, "Too late").with(csrf())).andExpect(status().isConflict());
+
+        assertEquals("RESOLVED", incidentStatus(incident));
+        assertEquals(List.of("RESOLUTION_REQUEST_CANCELLED"), terminalRequestEvents(incident, request));
+        assertEquals("Verified remotely", transitionReason(incident, request, adminId, "CANCELLED"));
+        assertEquals(1, jdbc.sql("""
+                SELECT count(*) FROM resolution_requests
+                WHERE id = :id AND status = 'CANCELLED' AND author_id = :author AND submitted_at IS NOT NULL
+                  AND description = 'Patrol checked the area' AND reason = 'No further activity'
+                """).param("id", request).param("author", adminId).query(Integer.class).single());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"approval", "rejection", "removal", "exceptional-closure"})
+    void concurrentApprovalLeavesOneValidOutcome(String competingAction) throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        UUID adminId = reviewers.getLast();
+        MockHttpSession manager = login(UserRole.MANAGER);
+        UUID incident = incidentWithPendingRequest(admin);
+        UUID request = pendingRequestId(incident);
+        var competingRequest = switch (competingAction) {
+            case "approval" -> approval(incident, request, admin);
+            case "rejection" -> rejection(incident, request, admin, "More details required");
+            case "removal" -> delete(ASSIGNMENT, incident).session(admin);
+            case "exceptional-closure" -> exceptionalClosure(incident, admin, "Verified remotely");
+            default -> throw new IllegalArgumentException(competingAction);
+        };
+        var start = new CyclicBarrier(2);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var approval = executor.submit(() -> decisionStatus(start, approval(incident, request, manager)));
+            var competitor = executor.submit(() -> decisionStatus(start, competingRequest));
+            int approvalStatus = approval.get(10, TimeUnit.SECONDS);
+            int competingStatus = competitor.get(10, TimeUnit.SECONDS);
+            boolean approvalWon = approvalStatus == 204;
+            assertEquals(approvalWon ? 409 : competingAction.equals("removal") ? 200 : 204, competingStatus);
+            assertEquals(approvalWon ? 204 : 409, approvalStatus);
+
+            String requestStatus = approvalWon ? "APPROVED" : switch (competingAction) {
+                case "approval" -> "APPROVED";
+                case "rejection" -> "REJECTED";
+                default -> "CANCELLED";
+            };
+            boolean resolved = "APPROVED".equals(requestStatus) || competingAction.equals("exceptional-closure");
+            assertEquals(resolved ? "RESOLVED" : "IN_PROGRESS", incidentStatus(incident));
+            assertEquals(requestStatus, jdbc.sql("SELECT status FROM resolution_requests WHERE id = :id")
+                    .param("id", request).query(String.class).single());
+            assertEquals(List.of("RESOLUTION_REQUEST_" + requestStatus), terminalRequestEvents(incident, request));
+            assertEquals(resolved ? 1 : 0, jdbc.sql("""
+                    SELECT count(*) FROM audit_events
+                    WHERE subject_incident_id = :id AND event_type = 'INCIDENT_RESOLVED'
+                    """).param("id", incident).query(Integer.class).single());
+            if (!approvalWon && competingAction.equals("exceptional-closure")) {
+                assertEquals("Verified remotely", transitionReason(incident, request, adminId, "CANCELLED"));
+            }
+        }
+    }
+
+    private UUID incidentWithPendingRequest(MockHttpSession admin) throws Exception {
+        login(UserRole.FIELD_OFFICER);
+        UUID incident = confirm(pending(true), admin);
+        mvc.perform(assign(incident, reviewers.getLast(), admin).with(csrf())).andExpect(status().isOk());
+        mvc.perform(post(ACTIVATION, incident).session(admin).with(csrf())).andExpect(status().isOk());
+        mvc.perform(submission(incident, admin).with(csrf())).andExpect(status().isCreated());
+        return incident;
+    }
+
+    private List<String> terminalRequestEvents(UUID incident, UUID request) {
+        return jdbc.sql("""
+                SELECT event_type FROM audit_events WHERE subject_incident_id = :incident
+                  AND details->>'resolutionRequestId' = :request
+                  AND event_type LIKE 'RESOLUTION_REQUEST_%' AND event_type <> 'RESOLUTION_REQUEST_SUBMITTED'
+                """).param("incident", incident).param("request", request.toString()).query(String.class).list();
+    }
+
+    private int decisionStatus(CyclicBarrier start, MockHttpServletRequestBuilder request) throws Exception {
+        start.await(5, TimeUnit.SECONDS);
+        return mvc.perform(request.with(csrf())).andReturn().getResponse().getStatus();
+    }
+
+    private MockHttpServletRequestBuilder approval(UUID incident, UUID request, MockHttpSession session) {
+        return post(RESOLUTION_REQUESTS + "/{requestId}/approval", incident, request).session(session);
+    }
+
+    private MockHttpServletRequestBuilder exceptionalClosure(UUID incident, MockHttpSession session, String reason) {
+        return post("/api/incidents/{id}/exceptional-closure", incident).session(session)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"reason":"%s"}
+                        """.formatted(reason));
     }
 
     @Test

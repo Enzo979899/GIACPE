@@ -40,6 +40,20 @@ public class ResolutionRequestController {
         requests.reject(id, requestId, request.reason());
     }
 
+    @PostMapping("/api/incidents/{id}/resolution-requests/{requestId}/approval")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void approve(@PathVariable UUID id, @PathVariable UUID requestId) {
+        requests.approve(id, requestId);
+    }
+
+    @PostMapping("/api/incidents/{id}/exceptional-closure")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void closeExceptionally(@PathVariable UUID id, @Valid @RequestBody ExceptionalClosureRequest request) {
+        requests.closeExceptionally(id, request.reason());
+    }
+
+    public record ExceptionalClosureRequest(@NotBlank String reason) {}
+
     public record RejectionRequest(@NotBlank String reason) {}
 
     public record SubmissionResponse(UUID id, UUID incidentId, UUID authorId, String description, String reason,

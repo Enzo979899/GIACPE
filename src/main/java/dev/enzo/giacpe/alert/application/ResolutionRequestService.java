@@ -3,7 +3,7 @@ package dev.enzo.giacpe.alert.application;
 import dev.enzo.giacpe.alert.application.port.ActiveCentralOperatorLookup;
 import dev.enzo.giacpe.alert.application.port.ActiveGlobalAdministratorLookup;
 import dev.enzo.giacpe.alert.application.port.FieldOfficerLookup;
-import dev.enzo.giacpe.alert.application.port.IncidentLock;
+import dev.enzo.giacpe.alert.application.port.IncidentResolutionRepository;
 import dev.enzo.giacpe.alert.application.port.ResolutionRequestRepository;
 import dev.enzo.giacpe.alert.domain.model.Incident;
 import dev.enzo.giacpe.alert.domain.model.ResolutionRequest;
@@ -22,13 +22,13 @@ import static dev.enzo.giacpe.shared.application.ApplicationException.Kind.*;
 @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'FIELD_OFFICER')")
 public class ResolutionRequestService {
 
-    private final IncidentLock incidents;
+    private final IncidentResolutionRepository incidents;
     private final ResolutionRequestRepository requests;
     private final ActiveGlobalAdministratorLookup administrators;
     private final FieldOfficerLookup officers;
     private final ActiveCentralOperatorLookup operators;
 
-    public ResolutionRequestService(IncidentLock incidents, ResolutionRequestRepository requests,
+    public ResolutionRequestService(IncidentResolutionRepository incidents, ResolutionRequestRepository requests,
                                     ActiveGlobalAdministratorLookup administrators, FieldOfficerLookup officers,
                                     ActiveCentralOperatorLookup operators) {
         this.incidents = incidents;
@@ -49,8 +49,7 @@ public class ResolutionRequestService {
                 .filter(officers::lockAndIsActive)
                 .orElseThrow(() -> new ApplicationException(FORBIDDEN, "Active field officer required")));
 
-        Incident incident = incidents.lock(incidentId)
-                .orElseThrow(() -> new ApplicationException(NOT_FOUND, "Incident not found"));
+        Incident incident = lockIncident(incidentId);
         if (administrator.isEmpty() && !author.equals(incident.responsibleOfficerId())) {
             throw new ApplicationException(FORBIDDEN, "Only the responsible officer can request resolution");
         }
@@ -67,19 +66,60 @@ public class ResolutionRequestService {
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
     @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void approve(UUID incidentId, UUID requestId) {
+        UUID actorId = requireOperator();
+        Incident incident = lockIncident(incidentId);
+        if (incident.status() != Incident.Status.IN_PROGRESS) {
+            throw new ApplicationException(CONFLICT, "Incident must be in progress to approve resolution");
+        }
+        if (!requests.approvePending(incidentId, requestId, actorId)) {
+            throw new ApplicationException(CONFLICT, "Resolution request must be pending for this incident");
+        }
+        incidents.recordResolution(incident, actorId, requestId, null);
+    }
+
+    @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void closeExceptionally(UUID incidentId, String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new ApplicationException(INVALID_INPUT, "Exceptional closure reason is required");
+        }
+        UUID actorId = requireOperator();
+        if (administrators.currentId().isEmpty() && !incidents.hasExceptionalClosurePermission(actorId)) {
+            throw new ApplicationException(FORBIDDEN, "Exceptional closure permission required");
+        }
+        Incident incident = lockIncident(incidentId);
+        if (!incident.isActive()) {
+            throw new ApplicationException(CONFLICT, "Incident must be active to close exceptionally");
+        }
+        String justification = reason.strip();
+        requests.cancelPending(incidentId, actorId, justification);
+        incidents.recordResolution(incident, actorId, null, justification);
+    }
+
+    @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void reject(UUID incidentId, UUID requestId, String reason) {
         if (reason == null || reason.isBlank()) {
             throw new ApplicationException(INVALID_INPUT, "Rejection reason is required");
         }
-        UUID actorId = operators.currentId()
-                .orElseThrow(() -> new ApplicationException(FORBIDDEN, "Active central operator required"));
-        Incident incident = incidents.lock(incidentId)
-                .orElseThrow(() -> new ApplicationException(NOT_FOUND, "Incident not found"));
+        UUID actorId = requireOperator();
+        Incident incident = lockIncident(incidentId);
         if (incident.status() != Incident.Status.IN_PROGRESS) {
             throw new ApplicationException(CONFLICT, "Incident must be in progress to reject resolution");
         }
         if (!requests.rejectPending(incidentId, requestId, actorId, reason.strip())) {
             throw new ApplicationException(CONFLICT, "Resolution request must be pending for this incident");
         }
+    }
+
+    private UUID requireOperator() {
+        return operators.currentId()
+                .orElseThrow(() -> new ApplicationException(FORBIDDEN, "Active central operator required"));
+    }
+
+    private Incident lockIncident(UUID incidentId) {
+        return incidents.lock(incidentId)
+                .orElseThrow(() -> new ApplicationException(NOT_FOUND, "Incident not found"));
     }
 }
