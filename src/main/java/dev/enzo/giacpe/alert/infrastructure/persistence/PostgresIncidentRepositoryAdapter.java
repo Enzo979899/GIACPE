@@ -3,6 +3,7 @@ package dev.enzo.giacpe.alert.infrastructure.persistence;
 import dev.enzo.giacpe.alert.application.port.IncidentActivationRepository;
 import dev.enzo.giacpe.alert.application.port.IncidentAssignmentRepository;
 import dev.enzo.giacpe.alert.application.port.IncidentQuery;
+import dev.enzo.giacpe.alert.application.port.IncidentResolutionRepository;
 import dev.enzo.giacpe.alert.domain.model.Alert;
 import dev.enzo.giacpe.alert.domain.model.Incident;
 import org.springframework.jdbc.core.RowMapper;
@@ -14,7 +15,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public class PostgresIncidentRepositoryAdapter implements IncidentActivationRepository, IncidentAssignmentRepository, IncidentQuery {
+public class PostgresIncidentRepositoryAdapter implements IncidentActivationRepository, IncidentAssignmentRepository,
+        IncidentQuery, IncidentResolutionRepository {
 
     private static final RowMapper<Incident> INCIDENT = (rs, rowNum) -> new Incident(
             rs.getObject("id", UUID.class),
@@ -81,6 +83,32 @@ public class PostgresIncidentRepositoryAdapter implements IncidentActivationRepo
                 .param("previousOfficerId", incident.responsibleOfficerId())
                 .param("officerId", officerId).update();
         return assigned;
+    }
+
+    @Override
+    public boolean hasExceptionalClosurePermission(UUID actorId) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM exceptional_incident_closure_grants WHERE user_id = :actor)
+                """).param("actor", actorId).query(Boolean.class).single();
+    }
+
+    @Override
+    public void recordResolution(Incident incident, UUID actorId, UUID approvedRequestId, String exceptionalReason) {
+        jdbc.sql("""
+                WITH resolved AS (
+                    UPDATE incidents SET status = 'RESOLVED'
+                    WHERE id = :id AND status = :previousStatus
+                    RETURNING id
+                )
+                INSERT INTO audit_events (event_type, actor_user_id, subject_incident_id, details)
+                SELECT 'INCIDENT_RESOLVED', :actor, id, jsonb_build_object(
+                    'previousStatus', CAST(:previousStatus AS text), 'newStatus', 'RESOLVED',
+                    'mode', CAST(:mode AS text), 'reason', CAST(:reason AS text),
+                    'resolutionRequestId', CAST(:requestId AS uuid), 'humanReportStatus', 'PENDING')
+                FROM resolved
+                """).param("id", incident.id()).param("previousStatus", incident.status().name())
+                .param("actor", actorId).param("mode", approvedRequestId == null ? "EXCEPTIONAL" : "NORMAL")
+                .param("requestId", approvedRequestId).param("reason", exceptionalReason).update();
     }
 
     @Override
