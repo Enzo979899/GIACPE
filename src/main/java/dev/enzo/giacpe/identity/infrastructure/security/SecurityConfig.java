@@ -87,7 +87,8 @@ public class SecurityConfig {
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
                         .requestMatchers(HttpMethod.POST, "/api/alerts/*/confirmation", "/api/alerts/*/discard",
                                 "/api/incidents/*/activation", "/api/incidents/*/assignment",
-                                "/api/incidents/*/resolution-requests/*/rejection")
+                                "/api/incidents/*/resolution-requests/*/rejection",
+                                "/api/incidents/*/resolution-requests/*/approval", "/api/incidents/*/exceptional-closure")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
                         .requestMatchers(HttpMethod.PUT, "/api/incidents/*/assignment")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
