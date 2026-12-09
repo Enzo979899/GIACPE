@@ -10,6 +10,7 @@ import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 
+import static dev.enzo.giacpe.alert.domain.model.ResolutionRequest.Status.APPROVED;
 import static dev.enzo.giacpe.alert.domain.model.ResolutionRequest.Status.CANCELLED;
 import static dev.enzo.giacpe.alert.domain.model.ResolutionRequest.Status.REJECTED;
 
@@ -47,6 +48,11 @@ public class PostgresResolutionRequestRepositoryAdapter implements ResolutionReq
                         request.description(), request.reason(),
                         rs.getObject("occurred_at", OffsetDateTime.class).toInstant(), request.status()))
                 .optional();
+    }
+
+    @Override
+    public boolean approvePending(UUID incidentId, UUID requestId, UUID actorId) {
+        return transitionPending(incidentId, requestId, actorId, null, APPROVED);
     }
 
     @Override
