@@ -64,14 +64,9 @@ class DetectionIngestionController {
         return problem;
     }
 
-    @ExceptionHandler(DetectionIngestionService.UnsupportedEventKind.class)
-    ProblemDetail unsupportedEventKind() {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT,
-                "This endpoint currently processes INICIO only");
-    }
-
     record EventRequest(UUID eventId, UUID situationId, String kind, JsonNode sequence,
-                        UUID cameraId, UUID zoneId, JsonNode detectionType, String priority, JsonNode detectedAt) {
+                        UUID cameraId, UUID zoneId, JsonNode detectionType, String priority, JsonNode detectedAt,
+                        JsonNode endReason) {
 
         DetectionEvent toEvent() {
             if (sequence == null || !sequence.isIntegralNumber() || !sequence.canConvertToLong()) {
@@ -80,9 +75,13 @@ class DetectionIngestionController {
             if (detectionType == null || !detectionType.isTextual()) {
                 throw new ApplicationException(INVALID_INPUT, "Detection type must be text");
             }
+            if (endReason != null && !endReason.isNull() && !endReason.isTextual()) {
+                throw new ApplicationException(INVALID_INPUT, "End reason must be text");
+            }
             return new DetectionEvent(eventId, situationId, parseEnum(DetectionEvent.Kind.class, kind, "kind"),
                     sequence.longValue(), cameraId, zoneId, detectionType.asText(),
-                    parseEnum(Alert.Priority.class, priority, "priority"), parseDetectedAt());
+                    priority == null ? null : parseEnum(Alert.Priority.class, priority, "priority"),
+                    parseDetectedAt(), endReason == null || endReason.isNull() ? null : endReason.asText());
         }
 
         private static <T extends Enum<T>> T parseEnum(Class<T> type, String value, String field) {
