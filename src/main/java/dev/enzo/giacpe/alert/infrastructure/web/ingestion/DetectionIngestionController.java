@@ -1,0 +1,115 @@
+package dev.enzo.giacpe.alert.infrastructure.web.ingestion;
+
+import dev.enzo.giacpe.alert.application.DetectionIngestionService;
+import dev.enzo.giacpe.alert.domain.model.Alert;
+import dev.enzo.giacpe.alert.domain.model.DetectionEvent;
+import dev.enzo.giacpe.shared.application.ApplicationException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RestController;
+
+import tools.jackson.databind.JsonNode;
+
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
+import java.util.UUID;
+import java.util.regex.Pattern;
+
+import static dev.enzo.giacpe.shared.application.ApplicationException.Kind.INVALID_INPUT;
+
+@RestController
+class DetectionIngestionController {
+
+    static final String PATH = "/api/detection-events";
+
+    private static final Pattern DETECTION_TIMESTAMP = Pattern.compile(
+            "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-5][0-9](?:\\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})");
+
+    private final DetectionIngestionService ingestion;
+    private final DetectionCredentials credentials;
+
+    DetectionIngestionController(DetectionIngestionService ingestion, DetectionCredentials credentials) {
+        this.ingestion = ingestion;
+        this.credentials = credentials;
+    }
+
+    @PostMapping(path = PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
+    ResponseEntity<ReceiptResponse> ingest(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false)
+                                           String authorization, @RequestBody EventRequest request) {
+        var cameraId = credentials.authenticate(authorization);
+        if (cameraId.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .header(HttpHeaders.WWW_AUTHENTICATE, "Bearer").build();
+        }
+        var receipt = ingestion.ingest(request.toEvent(), cameraId.get());
+        var accepted = receipt.accepted();
+        var event = accepted.event();
+        return ResponseEntity.status(receipt.replay() ? HttpStatus.OK : HttpStatus.CREATED)
+                .body(new ReceiptResponse(event.eventId(), event.situationId(), event.sequence(),
+                        accepted.alertId(), event.detectedAt(), accepted.receivedAt()));
+    }
+
+    @ExceptionHandler(DetectionIngestionService.UnexpectedSequence.class)
+    ProblemDetail unexpectedSequence(DetectionIngestionService.UnexpectedSequence exception) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
+                "The event sequence does not match the next sequence for this situation");
+        problem.setProperty("expectedSequence", exception.expectedSequence());
+        return problem;
+    }
+
+    @ExceptionHandler(DetectionIngestionService.UnsupportedEventKind.class)
+    ProblemDetail unsupportedEventKind() {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT,
+                "This endpoint currently processes INICIO only");
+    }
+
+    record EventRequest(UUID eventId, UUID situationId, String kind, JsonNode sequence,
+                        UUID cameraId, UUID zoneId, JsonNode detectionType, String priority, JsonNode detectedAt) {
+
+        DetectionEvent toEvent() {
+            if (sequence == null || !sequence.isIntegralNumber() || !sequence.canConvertToLong()) {
+                throw new ApplicationException(INVALID_INPUT, "Sequence must be an integer");
+            }
+            if (detectionType == null || !detectionType.isTextual()) {
+                throw new ApplicationException(INVALID_INPUT, "Detection type must be text");
+            }
+            return new DetectionEvent(eventId, situationId, parseEnum(DetectionEvent.Kind.class, kind, "kind"),
+                    sequence.longValue(), cameraId, zoneId, detectionType.asText(),
+                    parseEnum(Alert.Priority.class, priority, "priority"), parseDetectedAt());
+        }
+
+        private static <T extends Enum<T>> T parseEnum(Class<T> type, String value, String field) {
+            if (value != null) {
+                try {
+                    return Enum.valueOf(type, value);
+                } catch (IllegalArgumentException exception) {
+                    throw new ApplicationException(INVALID_INPUT, "Invalid " + field);
+                }
+            }
+            throw new ApplicationException(INVALID_INPUT, "Missing " + field);
+        }
+
+        private Instant parseDetectedAt() {
+            if (detectedAt != null && detectedAt.isTextual()
+                    && DETECTION_TIMESTAMP.matcher(detectedAt.asText()).matches()) {
+                try {
+                    return Instant.parse(detectedAt.asText());
+                } catch (DateTimeParseException exception) {
+                    throw new ApplicationException(INVALID_INPUT, "Invalid detection timestamp");
+                }
+            }
+            throw new ApplicationException(INVALID_INPUT,
+                    "Detection timestamp must be ISO 8601 with an offset and at most six fractional digits");
+        }
+    }
+
+    record ReceiptResponse(UUID eventId, UUID situationId, long sequence, UUID alertId,
+                           Instant detectedAt, Instant receivedAt) {}
+}
