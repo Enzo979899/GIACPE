@@ -15,12 +15,15 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.OffsetDateTime;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
@@ -29,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.http.HttpHeaders.AUTHORIZATION;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -48,6 +52,7 @@ class DetectionIngestionIntegrationTest {
 
     @Autowired private MockMvc mvc;
     @Autowired private JdbcClient jdbc;
+    @Autowired private PlatformTransactionManager transactions;
 
     private final UUID zone = UUID.randomUUID();
     private final UUID event = UUID.randomUUID();
@@ -75,7 +80,10 @@ class DetectionIngestionIntegrationTest {
         jdbc.sql("DELETE FROM alert_history WHERE alert_id IN (SELECT id FROM alerts WHERE camera_id = :camera)")
                 .param("camera", CAMERA).update();
         jdbc.sql("DELETE FROM detection_events WHERE camera_id = :camera").param("camera", CAMERA).update();
-        jdbc.sql("DELETE FROM alerts WHERE camera_id = :camera").param("camera", CAMERA).update();
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            jdbc.sql("DELETE FROM incidents WHERE camera_id = :camera").param("camera", CAMERA).update();
+            jdbc.sql("DELETE FROM alerts WHERE camera_id = :camera").param("camera", CAMERA).update();
+        });
         jdbc.sql("DELETE FROM cameras WHERE id = :camera").param("camera", CAMERA).update();
         jdbc.sql("DELETE FROM zones WHERE id = :zone").param("zone", zone).update();
     }
@@ -117,22 +125,106 @@ class DetectionIngestionIntegrationTest {
     }
 
     @Test
-    void rejectsOutOfOrderEventsAndDoesNotAdvanceSequenceForUnprocessedKinds() throws Exception {
-        String ahead = body(UUID.randomUUID(), "FIN_SEGUIMIENTO", 3, CAMERA, zone);
-        send(ahead, TOKEN).andExpect(status().isConflict()).andExpect(jsonPath("$.expectedSequence").value(1));
-        send(body(event, "INICIO", 2, CAMERA, zone), TOKEN)
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.expectedSequence").value(1));
+    void acceptsOnlyConsecutiveEventsAndAllowsRetryInOrder() throws Exception {
+        String update = body(UUID.randomUUID(), "ACTUALIZACION", 2, CAMERA, zone);
+        String end = end(3);
+        send(end, TOKEN).andExpect(status().isConflict()).andExpect(jsonPath("$.expectedSequence").value(1));
+        send(body(UUID.randomUUID(), "ACTUALIZACION", 1, CAMERA, zone), TOKEN).andExpect(status().isConflict());
         assertCounts(0);
 
         send(body(event, "INICIO", 1, CAMERA, zone), TOKEN).andExpect(status().isCreated());
-        send(ahead, TOKEN).andExpect(status().isConflict()).andExpect(jsonPath("$.expectedSequence").value(2));
-        for (String kind : Set.of("ACTUALIZACION", "FIN_SEGUIMIENTO")) {
-            send(body(UUID.randomUUID(), kind, 2, CAMERA, zone), TOKEN).andExpect(status().is(422));
-        }
-        send(ahead, TOKEN).andExpect(status().isConflict()).andExpect(jsonPath("$.expectedSequence").value(2));
-        send(body(UUID.randomUUID(), "INICIO", 1, CAMERA, zone), TOKEN)
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.expectedSequence").value(2));
-        assertCounts(1);
+        send(end, TOKEN).andExpect(status().isConflict()).andExpect(jsonPath("$.expectedSequence").value(2));
+        send(body(UUID.randomUUID(), "INICIO", 2, CAMERA, zone), TOKEN).andExpect(status().isConflict());
+        send(body(UUID.randomUUID(), "ACTUALIZACION", 2, OTHER_CAMERA, zone), OTHER_TOKEN)
+                .andExpect(status().isForbidden());
+        send(update, TOKEN).andExpect(status().isCreated());
+        send(end, TOKEN).andExpect(status().isCreated());
+        assertCounts(1, 3, 3);
+    }
+
+    @Test
+    void calculatesPriorityFromTypeAndPropagatesOnlyIncreasesToExistingIncident() throws Exception {
+        String start = body(event, "INICIO", 1, CAMERA, zone).replace("SMOKE", "MOTION");
+        send(start, TOKEN).andExpect(status().isCreated());
+        assertEquals("LOW", alertField("max_priority"));
+        UUID incident = openIncident();
+
+        String medium = body(UUID.randomUUID(), "ACTUALIZACION", 2, CAMERA, zone)
+                .replace("SMOKE", "intrusion").replace(",\"priority\":\"HIGH\"", "");
+        send(medium, TOKEN).andExpect(status().isCreated()).andExpect(jsonPath("$.alertId").value(alertId().toString()));
+        assertEquals("MEDIUM", alertField("max_priority"));
+        assertEquals("MEDIUM", incidentPriority(incident));
+
+        String high = body(UUID.randomUUID(), "ACTUALIZACION", 3, CAMERA, zone).replace("HIGH", "LOW")
+                .replace(DETECTED_AT, "2026-12-10T09:30:13Z");
+        send(high, TOKEN).andExpect(status().isCreated());
+        send(body(UUID.randomUUID(), "ACTUALIZACION", 4, CAMERA, zone).replace("SMOKE", "MOTION"), TOKEN)
+                .andExpect(status().isCreated());
+        send(end(5), TOKEN).andExpect(status().isCreated());
+        send(medium, TOKEN).andExpect(status().isOk());
+        assertEquals("HIGH", alertField("max_priority"));
+        assertEquals("HIGH", incidentPriority(incident));
+        assertEquals("CONFIRMED", alertField("status"));
+        assertEquals("IN_PROGRESS", jdbc.sql("SELECT status FROM incidents WHERE id = :id")
+                .param("id", incident).query(String.class).single());
+        assertEquals(1L, jdbc.sql("SELECT count(*) FROM incidents WHERE alert_id = :alert")
+                .param("alert", alertId()).query(Long.class).single());
+
+        assertEquals(List.of("LOW", "MEDIUM", "HIGH", "LOW"), jdbc.sql("""
+                SELECT official_priority FROM detection_events
+                WHERE situation_id = :situation AND kind <> 'FIN_SEGUIMIENTO' ORDER BY sequence
+                """).param("situation", situation).query(String.class).list());
+        assertEquals(OffsetDateTime.parse("2026-12-10T09:30:13Z"), jdbc.sql("""
+                SELECT detected_at FROM detection_events WHERE situation_id = :situation AND sequence = 3
+                """).param("situation", situation).query(OffsetDateTime.class).single());
+        var history = jdbc.sql("SELECT description FROM alert_history WHERE alert_id = :alert ORDER BY id")
+                .param("alert", alertId()).query(String.class).list();
+        assertTrue(history.get(1).contains("increased from LOW to MEDIUM"));
+        assertTrue(history.get(2).contains("increased from MEDIUM to HIGH"));
+        assertEquals("Detection updated: MOTION", history.get(3));
+        assertCounts(1, 5, 5);
+    }
+
+    @Test
+    void endsWithoutUpdatesAndAllowsOnlyExactReplays() throws Exception {
+        String start = body(event, "INICIO", 1, CAMERA, zone);
+        String end = end(2);
+        String original = send(start, TOKEN).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        send(end.replace("ABSENCE", " "), TOKEN).andExpect(status().isBadRequest());
+        send(end.replace(",\"endReason\":\"ABSENCE\"", ""), TOKEN).andExpect(status().isBadRequest());
+        String ended = send(end, TOKEN).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+
+        send(end, TOKEN).andExpect(status().isOk()).andExpect(content().json(ended));
+        send(start, TOKEN).andExpect(status().isOk()).andExpect(content().json(original));
+        send(end.replace("ABSENCE", "OTHER"), TOKEN).andExpect(status().isConflict());
+        send(end(3), TOKEN).andExpect(status().isConflict());
+        send(body(UUID.randomUUID(), "ACTUALIZACION", 3, CAMERA, zone), TOKEN).andExpect(status().isConflict());
+        assertEquals("PENDING", alertField("status"));
+        assertEquals("ABSENCE", jdbc.sql("SELECT end_reason FROM detection_events WHERE situation_id = :id AND sequence = 2")
+                .param("id", situation).query(String.class).single());
+        assertCounts(1, 2, 2);
+
+        send(body(UUID.randomUUID(), "INICIO", 1, CAMERA, zone)
+                .replace(situation.toString(), UUID.randomUUID().toString()), TOKEN).andExpect(status().isCreated());
+        assertCounts(2, 3, 3);
+    }
+
+    @Test
+    void concurrentUpdateReplaysAndCompetingEndEventsHaveOneEffectEach() throws Exception {
+        send(body(event, "INICIO", 1, CAMERA, zone), TOKEN).andExpect(status().isCreated());
+        String update = body(UUID.randomUUID(), "ACTUALIZACION", 2, CAMERA, zone);
+        var replays = sendConcurrently(update, update);
+        assertEquals(Set.of(200, 201), Set.of(replays.first().getResponse().getStatus(),
+                replays.second().getResponse().getStatus()));
+        assertEquals(replays.first().getResponse().getContentAsString(),
+                replays.second().getResponse().getContentAsString());
+
+        var competing = sendConcurrently(end(3), end(3));
+        assertEquals(Set.of(201, 409), Set.of(competing.first().getResponse().getStatus(),
+                competing.second().getResponse().getStatus()));
+        assertCounts(1, 3, 3);
     }
 
     @Test
@@ -214,12 +306,50 @@ class DetectionIngestionIntegrationTest {
                 """.formatted(eventId, situation, kind, sequence, cameraId, zoneId, DETECTED_AT);
     }
 
+    private String end(long sequence) {
+        return body(UUID.randomUUID(), "FIN_SEGUIMIENTO", sequence, CAMERA, zone)
+                .replace("\"detectedAt\"", "\"endReason\":\"ABSENCE\",\"detectedAt\"");
+    }
+
+    private UUID alertId() {
+        return jdbc.sql("SELECT alert_id FROM detection_events WHERE event_id = :event")
+                .param("event", event).query(UUID.class).single();
+    }
+
+    private String alertField(String field) {
+        return jdbc.sql("SELECT " + field + " FROM alerts WHERE id = :id")
+                .param("id", alertId()).query(String.class).single();
+    }
+
+    private UUID openIncident() {
+        UUID alert = alertId();
+        UUID incident = UUID.randomUUID();
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            jdbc.sql("UPDATE alerts SET status = 'CONFIRMED' WHERE id = :id").param("id", alert).update();
+            jdbc.sql("""
+                    INSERT INTO incidents (id, alert_id, camera_id, zone_id, max_priority, status)
+                    SELECT :incident, id, camera_id, zone_id, max_priority, 'IN_PROGRESS'
+                    FROM alerts WHERE id = :alert
+                    """).param("incident", incident).param("alert", alert).update();
+        });
+        return incident;
+    }
+
+    private String incidentPriority(UUID incident) {
+        return jdbc.sql("SELECT max_priority FROM incidents WHERE id = :id")
+                .param("id", incident).query(String.class).single();
+    }
+
     private void assertCounts(long expected) {
-        assertEquals(expected, jdbc.sql("SELECT count(*) FROM alerts WHERE camera_id = :camera")
+        assertCounts(expected, expected, expected);
+    }
+
+    private void assertCounts(long alerts, long events, long history) {
+        assertEquals(alerts, jdbc.sql("SELECT count(*) FROM alerts WHERE camera_id = :camera")
                 .param("camera", CAMERA).query(Long.class).single());
-        assertEquals(expected, jdbc.sql("SELECT count(*) FROM detection_events WHERE camera_id = :camera")
+        assertEquals(events, jdbc.sql("SELECT count(*) FROM detection_events WHERE camera_id = :camera")
                 .param("camera", CAMERA).query(Long.class).single());
-        assertEquals(expected, jdbc.sql("""
+        assertEquals(history, jdbc.sql("""
                 SELECT count(*) FROM alert_history h JOIN alerts a ON a.id = h.alert_id WHERE a.camera_id = :camera
                 """).param("camera", CAMERA).query(Long.class).single());
     }

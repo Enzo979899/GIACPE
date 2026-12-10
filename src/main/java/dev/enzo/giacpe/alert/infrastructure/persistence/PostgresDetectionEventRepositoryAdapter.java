@@ -3,6 +3,7 @@ package dev.enzo.giacpe.alert.infrastructure.persistence;
 import dev.enzo.giacpe.alert.application.port.DetectionEventRepository;
 import dev.enzo.giacpe.alert.domain.model.Alert;
 import dev.enzo.giacpe.alert.domain.model.DetectionEvent;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -16,6 +17,28 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
 
     private static final int EVENT_LOCK_NAMESPACE = 1;
     private static final int SITUATION_LOCK_NAMESPACE = 2;
+
+    private static final String SELECT_EVENT = """
+            SELECT event_id, situation_id, kind, sequence, alert_id, camera_id, zone_id,
+                   detection_type, priority, detected_at, received_at, official_priority, end_reason
+            FROM detection_events
+            """;
+
+    private static final RowMapper<AcceptedEvent> ACCEPTED_EVENT = (row, number) ->
+            new AcceptedEvent(new DetectionEvent(
+                    row.getObject("event_id", UUID.class),
+                    row.getObject("situation_id", UUID.class),
+                    DetectionEvent.Kind.valueOf(row.getString("kind")),
+                    row.getLong("sequence"),
+                    row.getObject("camera_id", UUID.class),
+                    row.getObject("zone_id", UUID.class),
+                    row.getString("detection_type"),
+                    readPriority(row.getString("priority")),
+                    row.getObject("detected_at", OffsetDateTime.class).toInstant(),
+                    row.getString("end_reason")),
+                    row.getObject("alert_id", UUID.class),
+                    row.getObject("received_at", OffsetDateTime.class).toInstant(),
+                    readPriority(row.getString("official_priority")));
 
     private final JdbcClient jdbc;
 
@@ -37,35 +60,18 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
 
     @Override
     public Optional<AcceptedEvent> findByEventId(UUID eventId) {
-        return jdbc.sql("""
-                SELECT event_id, situation_id, kind, sequence, alert_id, camera_id, zone_id,
-                       detection_type, priority, detected_at, received_at
-                FROM detection_events WHERE event_id = :eventId
-                """).param("eventId", eventId)
-                .query((row, number) -> new AcceptedEvent(new DetectionEvent(
-                                row.getObject("event_id", UUID.class),
-                                row.getObject("situation_id", UUID.class),
-                                DetectionEvent.Kind.valueOf(row.getString("kind")),
-                                row.getLong("sequence"),
-                                row.getObject("camera_id", UUID.class),
-                                row.getObject("zone_id", UUID.class),
-                                row.getString("detection_type"),
-                                Alert.Priority.valueOf(row.getString("priority")),
-                                row.getObject("detected_at", OffsetDateTime.class).toInstant()),
-                        row.getObject("alert_id", UUID.class),
-                        row.getObject("received_at", OffsetDateTime.class).toInstant()))
-                .optional();
+        return jdbc.sql(SELECT_EVENT + "WHERE event_id = :eventId")
+                .param("eventId", eventId).query(ACCEPTED_EVENT).optional();
     }
 
     @Override
-    public long lastSequence(UUID situationId) {
-        return jdbc.sql("SELECT COALESCE(MAX(sequence), 0) FROM detection_events WHERE situation_id = :situationId")
-                .param("situationId", situationId).query(Long.class).single();
+    public Optional<AcceptedEvent> findLatest(UUID situationId) {
+        return jdbc.sql(SELECT_EVENT + "WHERE situation_id = :situationId ORDER BY sequence DESC LIMIT 1")
+                .param("situationId", situationId).query(ACCEPTED_EVENT).optional();
     }
 
     @Override
     public void insertStart(AcceptedEvent accepted, Alert alert, Alert.HistoryEntry history) {
-        DetectionEvent event = accepted.event();
         jdbc.sql("""
                 INSERT INTO alerts (id, camera_id, zone_id, detected_at, detection_type, max_priority,
                                     status, evidence_available)
@@ -75,21 +81,46 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
                 .param("priority", alert.maxPriority().name()).param("status", alert.status().name())
                 .param("evidence", alert.evidenceAvailable()).update();
 
+        append(accepted, history);
+    }
+
+    @Override
+    public void append(AcceptedEvent accepted, Alert.HistoryEntry history) {
+        DetectionEvent event = accepted.event();
         jdbc.sql("""
                 INSERT INTO detection_events (event_id, situation_id, kind, sequence, alert_id, camera_id,
-                                              zone_id, detection_type, priority, detected_at, received_at)
+                                              zone_id, detection_type, priority, detected_at, received_at,
+                                              official_priority, end_reason)
                 VALUES (:event, :situation, :kind, :sequence, :alert, :camera,
-                        :zone, :type, :priority, :detected, :received)
+                        :zone, :type, :priority, :detected, :received, :officialPriority, :endReason)
                 """).param("event", event.eventId()).param("situation", event.situationId())
                 .param("kind", event.kind().name()).param("sequence", event.sequence()).param("alert", accepted.alertId())
                 .param("camera", event.cameraId()).param("zone", event.zoneId()).param("type", event.detectionType())
-                .param("priority", event.priority().name()).param("detected", event.detectedAt().atOffset(ZoneOffset.UTC))
-                .param("received", accepted.receivedAt().atOffset(ZoneOffset.UTC)).update();
+                .param("priority", priorityName(event.reportedPriority())).param("detected", event.detectedAt().atOffset(ZoneOffset.UTC))
+                .param("received", accepted.receivedAt().atOffset(ZoneOffset.UTC))
+                .param("officialPriority", priorityName(accepted.officialPriority()))
+                .param("endReason", event.endReason()).update();
 
         jdbc.sql("""
                 INSERT INTO alert_history (alert_id, occurred_at, description)
                 VALUES (:alert, :occurred, :description)
-                """).param("alert", alert.id()).param("occurred", history.occurredAt().atOffset(ZoneOffset.UTC))
+                """).param("alert", accepted.alertId()).param("occurred", history.occurredAt().atOffset(ZoneOffset.UTC))
                 .param("description", history.description()).update();
+    }
+
+    @Override
+    public void raisePriority(UUID alertId, Alert.Priority priority) {
+        jdbc.sql("UPDATE alerts SET max_priority = :priority WHERE id = :id")
+                .param("priority", priority.name()).param("id", alertId).update();
+        jdbc.sql("UPDATE incidents SET max_priority = :priority WHERE alert_id = :id")
+                .param("priority", priority.name()).param("id", alertId).update();
+    }
+
+    private static Alert.Priority readPriority(String priority) {
+        return priority == null ? null : Alert.Priority.valueOf(priority);
+    }
+
+    private static String priorityName(Alert.Priority priority) {
+        return priority == null ? null : priority.name();
     }
 }
