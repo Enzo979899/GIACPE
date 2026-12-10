@@ -1,10 +1,12 @@
 package dev.enzo.giacpe.alert.application;
 
+import dev.enzo.giacpe.alert.application.port.AlertReviewRepository;
 import dev.enzo.giacpe.alert.application.port.DetectionCameraLookup;
 import dev.enzo.giacpe.alert.application.port.DetectionEventRepository;
 import dev.enzo.giacpe.alert.application.port.DetectionEventRepository.AcceptedEvent;
 import dev.enzo.giacpe.alert.domain.model.Alert;
 import dev.enzo.giacpe.alert.domain.model.DetectionEvent;
+import dev.enzo.giacpe.alert.domain.model.DetectionPriority;
 import dev.enzo.giacpe.shared.application.ApplicationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -14,6 +16,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
+import static dev.enzo.giacpe.alert.domain.model.DetectionEvent.Kind.*;
 import static dev.enzo.giacpe.shared.application.ApplicationException.Kind.*;
 
 @Service
@@ -25,14 +28,17 @@ public class DetectionIngestionService {
     private final DetectionEventRepository events;
     private final DetectionCameraLookup cameras;
 
-    public DetectionIngestionService(DetectionEventRepository events, DetectionCameraLookup cameras) {
+    private final AlertReviewRepository alerts;
+
+    public DetectionIngestionService(DetectionEventRepository events, DetectionCameraLookup cameras,
+                                     AlertReviewRepository alerts) {
         this.events = events;
         this.cameras = cameras;
+        this.alerts = alerts;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Receipt ingest(DetectionEvent event, UUID authorizedCameraId) {
-        Instant receivedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
         validate(event);
         if (!event.cameraId().equals(authorizedCameraId)) {
             throw new ApplicationException(FORBIDDEN, "The producer is not authorized for this camera");
@@ -48,17 +54,23 @@ public class DetectionIngestionService {
             return new Receipt(accepted, true);
         }
 
-        long expectedSequence = events.lastSequence(event.situationId()) + 1;
+        var latest = events.findLatest(event.situationId());
+        if (latest.isPresent() && latest.get().event().kind() == FIN_SEGUIMIENTO) {
+            throw new ApplicationException(CONFLICT, "Detection tracking has already ended");
+        }
+        long expectedSequence = latest.map(accepted -> accepted.event().sequence() + 1).orElse(1L);
         if (event.sequence() != expectedSequence) {
             throw new UnexpectedSequence(expectedSequence);
         }
-        if (event.kind() != DetectionEvent.Kind.INICIO) {
-            throw new UnsupportedEventKind();
-        }
-        if (expectedSequence != 1) {
-            throw new ApplicationException(CONFLICT, "The situation has already started");
+        if ((event.kind() == INICIO) != latest.isEmpty()) {
+            throw new ApplicationException(CONFLICT, "INICIO must be the first event of a situation");
         }
 
+        Instant receivedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        return latest.isEmpty() ? start(event, receivedAt) : continueTracking(event, latest.get(), receivedAt);
+    }
+
+    private Receipt start(DetectionEvent event, Instant receivedAt) {
         var camera = cameras.lockById(event.cameraId())
                 .orElseThrow(() -> new ApplicationException(NOT_FOUND, "Camera not found"));
         if (!camera.active()) {
@@ -68,10 +80,35 @@ public class DetectionIngestionService {
             throw new ApplicationException(INVALID_INPUT, "The zone does not match the camera's active zone");
         }
 
+        var priority = DetectionPriority.forType(event.detectionType());
         Alert alert = new Alert(UUID.randomUUID(), event.cameraId(), event.zoneId(), event.detectedAt(),
-                event.detectionType(), event.priority(), Alert.Status.PENDING, false);
-        AcceptedEvent accepted = new AcceptedEvent(event, alert.id(), receivedAt);
+                event.detectionType(), priority, Alert.Status.PENDING, false);
+        AcceptedEvent accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority);
         events.insertStart(accepted, alert, new Alert.HistoryEntry(receivedAt, "Detection tracking started"));
+        return new Receipt(accepted, false);
+    }
+
+    private Receipt continueTracking(DetectionEvent event, AcceptedEvent latest, Instant receivedAt) {
+        if (!event.cameraId().equals(latest.event().cameraId()) || !event.zoneId().equals(latest.event().zoneId())) {
+            throw new ApplicationException(FORBIDDEN, "The camera and zone must match the situation's origin");
+        }
+
+        if (event.kind() == FIN_SEGUIMIENTO) {
+            var accepted = new AcceptedEvent(event, latest.alertId(), receivedAt, null);
+            events.append(accepted, new Alert.HistoryEntry(receivedAt, "Detection tracking ended: " + event.endReason()));
+            return new Receipt(accepted, false);
+        }
+
+        Alert alert = alerts.lock(latest.alertId()).orElseThrow();
+        var priority = DetectionPriority.forType(event.detectionType());
+        String description = "Detection updated: " + event.detectionType();
+        if (priority.compareTo(alert.maxPriority()) > 0) {
+            events.raisePriority(alert.id(), priority);
+            description += " (maximum priority increased from " + alert.maxPriority() + " to " + priority + ")";
+        }
+
+        var accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority);
+        events.append(accepted, new Alert.HistoryEntry(receivedAt, description));
         return new Receipt(accepted, false);
     }
 
@@ -80,8 +117,16 @@ public class DetectionIngestionService {
                 || event.sequence() < 1 || event.cameraId() == null || event.zoneId() == null
                 || event.detectionType() == null || event.detectionType().isBlank()
                 || event.detectionType().length() > 255 || event.detectionType().indexOf(0) >= 0
-                || event.priority() == null || event.detectedAt() == null) {
+                || event.detectedAt() == null) {
             throw new ApplicationException(INVALID_INPUT, "Invalid or missing detection event fields");
+        }
+        String endReason = event.endReason();
+        if (event.kind() == FIN_SEGUIMIENTO) {
+            if (endReason == null || endReason.isBlank() || endReason.length() > 255 || endReason.indexOf(0) >= 0) {
+                throw new ApplicationException(INVALID_INPUT, "A valid end reason is required to end tracking");
+            }
+        } else if (endReason != null) {
+            throw new ApplicationException(INVALID_INPUT, "An end reason is only allowed when ending tracking");
         }
         Instant detectedAt = event.detectedAt();
         if (detectedAt.isBefore(MIN_DETECTED_AT) || detectedAt.isAfter(MAX_DETECTED_AT)
@@ -103,6 +148,4 @@ public class DetectionIngestionService {
             return expectedSequence;
         }
     }
-
-    public static class UnsupportedEventKind extends RuntimeException {}
 }
