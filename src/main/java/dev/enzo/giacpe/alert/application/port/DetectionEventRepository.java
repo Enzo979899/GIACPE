@@ -13,9 +13,13 @@ public interface DetectionEventRepository {
 
     Optional<AcceptedEvent> findByEventId(UUID eventId);
 
-    long lastSequence(UUID situationId);
+    Optional<AcceptedEvent> findLatest(UUID situationId);
 
     void insertStart(AcceptedEvent event, Alert alert, Alert.HistoryEntry history);
 
-    record AcceptedEvent(DetectionEvent event, UUID alertId, Instant receivedAt) {}
+    void append(AcceptedEvent event, Alert.HistoryEntry history);
+
+    void raisePriority(UUID alertId, Alert.Priority priority);
+
+    record AcceptedEvent(DetectionEvent event, UUID alertId, Instant receivedAt, Alert.Priority officialPriority) {}
 }
