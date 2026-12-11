@@ -4,6 +4,8 @@ import dev.enzo.giacpe.TestcontainersConfiguration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -22,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
@@ -57,6 +60,7 @@ class DetectionIngestionIntegrationTest {
     private final UUID zone = UUID.randomUUID();
     private final UUID event = UUID.randomUUID();
     private final UUID situation = UUID.randomUUID();
+    private final List<UUID> recipients = new ArrayList<>();
 
     @DynamicPropertySource
     static void credentials(DynamicPropertyRegistry registry) {
@@ -77,6 +81,9 @@ class DetectionIngestionIntegrationTest {
 
     @AfterEach
     void cleanUp() {
+        for (UUID recipient : recipients) {
+            jdbc.sql("DELETE FROM users WHERE id = :id").param("id", recipient).update();
+        }
         jdbc.sql("DELETE FROM alert_history WHERE alert_id IN (SELECT id FROM alerts WHERE camera_id = :camera)")
                 .param("camera", CAMERA).update();
         jdbc.sql("DELETE FROM detection_events WHERE camera_id = :camera").param("camera", CAMERA).update();
@@ -144,6 +151,10 @@ class DetectionIngestionIntegrationTest {
 
     @Test
     void calculatesPriorityFromTypeAndPropagatesOnlyIncreasesToExistingIncident() throws Exception {
+        UUID manager = recipient("MANAGER", true);
+        UUID admin = recipient("GLOBAL_ADMIN", true);
+        UUID officer = recipient("FIELD_OFFICER", true);
+        UUID inactiveManager = recipient("MANAGER", false);
         String start = body(event, "INICIO", 1, CAMERA, zone).replace("SMOKE", "MOTION");
         send(start, TOKEN).andExpect(status().isCreated());
         assertEquals("LOW", alertField("max_priority"));
@@ -183,6 +194,60 @@ class DetectionIngestionIntegrationTest {
         assertTrue(history.get(2).contains("increased from MEDIUM to HIGH"));
         assertEquals("Detection updated: MOTION", history.get(3));
         assertCounts(1, 5, 5);
+        var expected = List.of("ACTIVE_PRIORITY_INCREASED:INCIDENT:" + incident,
+                "ACTIVE_PRIORITY_INCREASED:INCIDENT:" + incident, "ALERT_CREATED:ALERT:" + alertId());
+        assertEquals(expected, notifications(manager));
+        assertEquals(expected, notifications(admin));
+        assertTrue(notifications(officer).isEmpty());
+        assertTrue(notifications(inactiveManager).isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void closedSituationsReceiveOnlyAnInformationalPriorityUpdate(boolean resolvedIncident) throws Exception {
+        UUID manager = recipient("MANAGER", true);
+        send(body(event, "INICIO", 1, CAMERA, zone).replace("SMOKE", "MOTION"), TOKEN)
+                .andExpect(status().isCreated());
+        UUID reference = alertId();
+        String referenceType = "ALERT";
+        if (resolvedIncident) {
+            reference = openIncident();
+            referenceType = "INCIDENT";
+            jdbc.sql("UPDATE incidents SET status = 'RESOLVED' WHERE id = :id").param("id", reference).update();
+        } else {
+            jdbc.sql("UPDATE alerts SET status = 'DISCARDED' WHERE id = :id").param("id", reference).update();
+        }
+        String increase = body(UUID.randomUUID(), "ACTUALIZACION", 2, CAMERA, zone);
+        send(increase, TOKEN).andExpect(status().isCreated());
+        send(increase, TOKEN).andExpect(status().isOk());
+
+        assertEquals(List.of("ALERT_CREATED:ALERT:" + alertId(),
+                "HISTORICAL_PRIORITY_INCREASED:" + referenceType + ":" + reference), notifications(manager));
+        if (resolvedIncident) {
+            assertEquals("RESOLVED", jdbc.sql("SELECT status FROM incidents WHERE id = :id")
+                    .param("id", reference).query(String.class).single());
+        } else {
+            assertEquals("DISCARDED", alertField("status"));
+        }
+    }
+
+    private UUID recipient(String role, boolean enabled) {
+        UUID id = UUID.randomUUID();
+        jdbc.sql("""
+                INSERT INTO users (id, name, email, password_hash, role, activation_status, enabled)
+                VALUES (:id, 'Notification test recipient', :email,
+                        '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', :role, 'ACTIVATED', :enabled)
+                """).param("id", id).param("email", id + "@example.com")
+                .param("role", role).param("enabled", enabled).update();
+        recipients.add(id);
+        return id;
+    }
+
+    private List<String> notifications(UUID recipient) {
+        return jdbc.sql("""
+                SELECT event_type || ':' || reference_type || ':' || reference_id
+                FROM internal_notifications WHERE recipient_id = :recipient ORDER BY event_type
+                """).param("recipient", recipient).query(String.class).list();
     }
 
     @Test
