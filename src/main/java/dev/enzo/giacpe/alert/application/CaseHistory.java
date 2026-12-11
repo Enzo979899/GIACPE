@@ -11,7 +11,7 @@ public record CaseHistory(UUID alertId, UUID incidentId, UUID cameraId, UUID zon
                           Alert.Priority maxPriority, List<Entry> entries) {
 
     public enum Source {
-        DETECTION, ALERT_HISTORY, AUDIT
+        DETECTION, ALERT_HISTORY, AUDIT, DETECTION_COMMUNICATION
     }
 
     public record Entry(Source source, String type, Instant occurredAt, UUID actorId, UUID eventId,
