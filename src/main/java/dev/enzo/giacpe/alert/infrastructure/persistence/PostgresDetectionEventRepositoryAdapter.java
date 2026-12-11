@@ -2,6 +2,7 @@ package dev.enzo.giacpe.alert.infrastructure.persistence;
 
 import dev.enzo.giacpe.alert.application.port.DetectionEventRepository;
 import dev.enzo.giacpe.alert.domain.model.Alert;
+import dev.enzo.giacpe.alert.domain.model.Incident;
 import dev.enzo.giacpe.alert.domain.model.DetectionEvent;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -109,11 +110,15 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
     }
 
     @Override
-    public void raisePriority(UUID alertId, Alert.Priority priority) {
+    public Optional<Incident> raisePriority(UUID alertId, Alert.Priority priority) {
         jdbc.sql("UPDATE alerts SET max_priority = :priority WHERE id = :id")
                 .param("priority", priority.name()).param("id", alertId).update();
-        jdbc.sql("UPDATE incidents SET max_priority = :priority WHERE alert_id = :id")
-                .param("priority", priority.name()).param("id", alertId).update();
+        return jdbc.sql("""
+                UPDATE incidents SET max_priority = :priority WHERE alert_id = :id
+                RETURNING id, alert_id, camera_id, zone_id, max_priority, status, responsible_officer_id
+                """)
+                .param("priority", priority.name()).param("id", alertId)
+                .query(PostgresIncidentRepositoryAdapter.INCIDENT).optional();
     }
 
     private static Alert.Priority readPriority(String priority) {
