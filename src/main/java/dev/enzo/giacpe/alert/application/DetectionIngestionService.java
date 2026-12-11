@@ -2,20 +2,17 @@ package dev.enzo.giacpe.alert.application;
 
 import dev.enzo.giacpe.alert.application.port.AlertReviewRepository;
 import dev.enzo.giacpe.alert.application.port.DetectionCameraLookup;
+import dev.enzo.giacpe.alert.application.port.DetectionCommunicationRepository;
 import dev.enzo.giacpe.alert.application.port.DetectionEventRepository;
 import dev.enzo.giacpe.alert.application.port.DetectionEventRepository.AcceptedEvent;
+import dev.enzo.giacpe.alert.application.port.DetectionIngestion;
+import dev.enzo.giacpe.alert.application.port.DetectionIngestionNotifier;
 import dev.enzo.giacpe.alert.domain.model.Alert;
 import dev.enzo.giacpe.alert.domain.model.DetectionEvent;
 import dev.enzo.giacpe.alert.domain.model.DetectionPriority;
-import dev.enzo.giacpe.notification.application.NotificationEvent;
-import dev.enzo.giacpe.notification.application.NotificationEvent.Reference;
-import dev.enzo.giacpe.notification.application.NotificationEvent.Type;
 import dev.enzo.giacpe.shared.application.ApplicationException;
-import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
-import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
@@ -23,8 +20,7 @@ import java.util.UUID;
 import static dev.enzo.giacpe.alert.domain.model.DetectionEvent.Kind.*;
 import static dev.enzo.giacpe.shared.application.ApplicationException.Kind.*;
 
-@Service
-public class DetectionIngestionService {
+public class DetectionIngestionService implements DetectionIngestion {
 
     private static final Instant MIN_DETECTED_AT = Instant.parse("0001-01-01T00:00:00Z");
     private static final Instant MAX_DETECTED_AT = Instant.parse("9999-12-31T23:59:59.999999Z");
@@ -33,23 +29,32 @@ public class DetectionIngestionService {
     private final DetectionCameraLookup cameras;
 
     private final AlertReviewRepository alerts;
-    private final ApplicationEventPublisher publisher;
+    private final DetectionCommunicationRepository communication;
+    private final DetectionCommunicationService monitor;
+    private final DetectionIngestionNotifier notifier;
+    private final Clock clock;
 
     public DetectionIngestionService(DetectionEventRepository events, DetectionCameraLookup cameras,
-                                     AlertReviewRepository alerts, ApplicationEventPublisher publisher) {
+                                     AlertReviewRepository alerts, DetectionCommunicationRepository communication,
+                                     DetectionCommunicationService monitor, DetectionIngestionNotifier notifier,
+                                     Clock clock) {
         this.events = events;
         this.cameras = cameras;
         this.alerts = alerts;
-        this.publisher = publisher;
+        this.communication = communication;
+        this.monitor = monitor;
+        this.notifier = notifier;
+        this.clock = clock;
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Override
     public Receipt ingest(DetectionEvent event, UUID authorizedCameraId) {
         validate(event);
         if (!event.cameraId().equals(authorizedCameraId)) {
             throw new ApplicationException(FORBIDDEN, "The producer is not authorized for this camera");
         }
 
+        var camera = cameras.lockById(event.cameraId());
         events.lockEventAndSituation(event.eventId(), event.situationId());
         var previous = events.findByEventId(event.eventId());
         if (previous.isPresent()) {
@@ -58,6 +63,10 @@ public class DetectionIngestionService {
                 throw new ApplicationException(CONFLICT, "The event ID already belongs to a different event");
             }
             return new Receipt(accepted, true);
+        }
+
+        if (event.kind() == FIN_SEGUIMIENTO && "PERDIDA_DE_COMUNICACION".equalsIgnoreCase(event.endReason().strip())) {
+            throw new ApplicationException(INVALID_INPUT, "Communication loss must be reported separately");
         }
 
         var latest = events.findLatest(event.situationId());
@@ -72,13 +81,34 @@ public class DetectionIngestionService {
             throw new ApplicationException(CONFLICT, "INICIO must be the first event of a situation");
         }
 
-        Instant receivedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
-        return latest.isEmpty() ? start(event, receivedAt) : continueTracking(event, latest.get(), receivedAt);
+        Instant receivedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        var connection = communication.findConnection(event.cameraId());
+        if (connection.isPresent() && !connection.get().isLiveAt(receivedAt)) {
+            throw new ApplicationException(CONFLICT, "Camera communication must be restored by heartbeat");
+        }
+        var interruption = communication.findInterruption(event.situationId());
+        if (event.recovered()) {
+            if (latest.isEmpty() || interruption.isEmpty()
+                    || event.detectedAt().isBefore(latest.get().event().detectedAt())
+                    || !event.detectedAt().isBefore(interruption.get())
+                    || event.detectedAt().isAfter(receivedAt)) {
+                throw new ApplicationException(CONFLICT, "Recovery requires an existing interrupted situation and a valid pre-interruption timestamp");
+            }
+        } else if (interruption.isPresent() || (connection.isPresent() && connection.get().lastInterruptionAt() != null
+                && event.detectedAt().isBefore(connection.get().lastInterruptionAt()))) {
+            throw new ApplicationException(CONFLICT, "Use a new situation ID for detections after an interruption");
+        }
+
+        Receipt receipt = latest.isEmpty() ? start(event, receivedAt, camera
+                .orElseThrow(() -> new ApplicationException(NOT_FOUND, "Camera not found")))
+                : continueTracking(event, latest.get(), receivedAt);
+        if (connection.isEmpty() && camera.filter(DetectionCameraLookup.Origin::active).isPresent()) {
+            monitor.startMonitoring(event.cameraId(), receivedAt);
+        }
+        return receipt;
     }
 
-    private Receipt start(DetectionEvent event, Instant receivedAt) {
-        var camera = cameras.lockById(event.cameraId())
-                .orElseThrow(() -> new ApplicationException(NOT_FOUND, "Camera not found"));
+    private Receipt start(DetectionEvent event, Instant receivedAt, DetectionCameraLookup.Origin camera) {
         if (!camera.active()) {
             throw new ApplicationException(FORBIDDEN, "The camera is inactive");
         }
@@ -91,8 +121,7 @@ public class DetectionIngestionService {
                 event.detectionType(), priority, Alert.Status.PENDING, false);
         AcceptedEvent accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority, null);
         events.insertStart(accepted, alert, new Alert.HistoryEntry(receivedAt, "Detection tracking started"));
-        publisher.publishEvent(NotificationEvent.central(Type.ALERT_CREATED,
-                "New alert: " + event.detectionType() + " (" + priority + ")", receivedAt, Reference.ALERT, alert.id()));
+        notifier.alertCreated(alert, receivedAt);
         return new Receipt(accepted, false);
     }
 
@@ -103,7 +132,8 @@ public class DetectionIngestionService {
 
         if (event.kind() == FIN_SEGUIMIENTO) {
             var accepted = new AcceptedEvent(event, latest.alertId(), receivedAt, null, null);
-            events.append(accepted, new Alert.HistoryEntry(receivedAt, "Detection tracking ended: " + event.endReason()));
+            String description = event.recovered() ? "Recovered tracking end: " : "Detection tracking ended: ";
+            events.append(accepted, new Alert.HistoryEntry(receivedAt, description + event.endReason()));
             return new Receipt(accepted, false);
         }
 
@@ -114,15 +144,11 @@ public class DetectionIngestionService {
         if (priority.compareTo(alert.maxPriority()) > 0) {
             previousMaxPriority = alert.maxPriority();
             var incident = events.raisePriority(alert.id(), priority);
-            boolean historical = alert.status() == Alert.Status.DISCARDED
+            boolean historical = event.recovered() || alert.status() == Alert.Status.DISCARDED
                     || incident.filter(value -> !value.isActive()).isPresent();
             String increase = "maximum priority increased from " + alert.maxPriority() + " to " + priority;
             description += " (" + increase + ")";
-            publisher.publishEvent(NotificationEvent.central(
-                    historical ? Type.HISTORICAL_PRIORITY_INCREASED : Type.ACTIVE_PRIORITY_INCREASED,
-                    (historical ? "Historical update: " : "Active situation: ") + increase, receivedAt,
-                    incident.isPresent() ? Reference.INCIDENT : Reference.ALERT,
-                    incident.isPresent() ? incident.get().id() : alert.id()));
+            notifier.priorityIncreased(alert, incident, increase, historical, receivedAt);
         }
 
         var accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority, previousMaxPriority);
@@ -150,20 +176,6 @@ public class DetectionIngestionService {
         if (detectedAt.isBefore(MIN_DETECTED_AT) || detectedAt.isAfter(MAX_DETECTED_AT)
                 || detectedAt.getNano() % 1_000 != 0) {
             throw new ApplicationException(INVALID_INPUT, "The detection timestamp must have microsecond precision or less");
-        }
-    }
-
-    public record Receipt(AcceptedEvent accepted, boolean replay) {}
-
-    public static class UnexpectedSequence extends RuntimeException {
-        private final long expectedSequence;
-
-        public UnexpectedSequence(long expectedSequence) {
-            this.expectedSequence = expectedSequence;
-        }
-
-        public long expectedSequence() {
-            return expectedSequence;
         }
     }
 }
