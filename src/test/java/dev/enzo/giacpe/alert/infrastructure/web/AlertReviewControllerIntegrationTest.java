@@ -106,6 +106,8 @@ class AlertReviewControllerIntegrationTest {
         jdbc.sql("DELETE FROM cameras WHERE id = :id").param("id", cameraId).update();
         jdbc.sql("DELETE FROM zones WHERE id = :id").param("id", zoneId).update();
         for (UUID reviewer : reviewers) {
+            jdbc.sql("DELETE FROM audit_events WHERE subject_user_id = :id OR actor_user_id = :id")
+                    .param("id", reviewer).update();
             jdbc.sql("DELETE FROM users WHERE id = :id").param("id", reviewer).update();
         }
     }
@@ -529,6 +531,20 @@ class AlertReviewControllerIntegrationTest {
                 SELECT status FROM resolution_requests WHERE incident_id = :id ORDER BY status
                 """).param("id", incident).query(String.class).list());
         assertEquals(2, submissionAuditCount(incident));
+        mvc.perform(get("/api/notifications").session(officer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].eventType").value("RESOLUTION_REQUEST_REJECTED"))
+                .andExpect(jsonPath("$[0].referenceType").value("RESOLUTION_REQUEST"))
+                .andExpect(jsonPath("$[0].referenceId").value(request.toString()))
+                .andExpect(jsonPath("$[0].description").isNotEmpty())
+                .andExpect(jsonPath("$[0].occurredAt").isNotEmpty())
+                .andExpect(jsonPath("$[1].eventType").value("INCIDENT_OFFICER_ASSIGNED"));
+        mvc.perform(get("/api/notifications").session(manager))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].eventType").value("RESOLUTION_REQUEST_SUBMITTED"));
+        mvc.perform(get("/api/notifications")).andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -609,6 +625,49 @@ class AlertReviewControllerIntegrationTest {
         assertEquals(List.of("CANCELLED", "CANCELLED"), jdbc.sql("""
                 SELECT status FROM resolution_requests WHERE incident_id = :id
                 """).param("id", incident).query(String.class).list());
+        mvc.perform(get("/api/notifications").session(second))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(5))
+                .andExpect(jsonPath("$[0].eventType").value("INCIDENT_OFFICER_REMOVED"))
+                .andExpect(jsonPath("$[1].eventType").value("RESOLUTION_REQUEST_CANCELLED"))
+                .andExpect(jsonPath("$[1].referenceId").value(secondRequest.toString()))
+                .andExpect(jsonPath("$[2].eventType").value("INCIDENT_OFFICER_REASSIGNED"));
+        mvc.perform(get("/api/notifications").session(first))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(4))
+                .andExpect(jsonPath("$[0].eventType").value("INCIDENT_OFFICER_REASSIGNED"));
+    }
+
+    @Test
+    void deactivatingAssignedOfficerReleasesIncidentAndNotifiesCentralOnce() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        MockHttpSession manager = login(UserRole.MANAGER);
+        MockHttpSession officer = login(UserRole.FIELD_OFFICER);
+        UUID officerId = reviewers.getLast();
+        UUID incident = confirm(pending(true), manager);
+        mvc.perform(assign(incident, officerId, manager).with(csrf())).andExpect(status().isOk());
+        mvc.perform(post(ACTIVATION, incident).session(manager).with(csrf())).andExpect(status().isOk());
+        mvc.perform(submission(incident, officer).with(csrf())).andExpect(status().isCreated());
+        UUID request = pendingRequestId(incident);
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(put("/api/users/{id}/access", officerId).session(admin).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"role":"FIELD_OFFICER","enabled":false}
+                                    """))
+                    .andExpect(status().isNoContent());
+        }
+        mvc.perform(get("/api/incidents/{id}", incident).session(manager))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("IN_PROGRESS"))
+                .andExpect(jsonPath("$.responsibleOfficerId").value(nullValue()));
+        assertEquals(List.of("RESOLUTION_REQUEST_CANCELLED"), terminalRequestEvents(incident, request));
+        mvc.perform(get("/api/notifications").session(manager))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].eventType").value("INCIDENT_OFFICER_DEACTIVATED"))
+                .andExpect(jsonPath("$[0].referenceId").value(incident.toString()));
     }
 
     @Test
@@ -629,6 +688,11 @@ class AlertReviewControllerIntegrationTest {
                 .andExpect(jsonPath("$.status").value("RESOLVED"))
                 .andExpect(jsonPath("$.humanReportStatus").value("PENDING"));
         assertEquals(List.of("RESOLUTION_REQUEST_APPROVED"), terminalRequestEvents(incident, request));
+        mvc.perform(get("/api/notifications").session(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].eventType").value("RESOLUTION_REQUEST_APPROVED"))
+                .andExpect(jsonPath("$[0].referenceId").value(request.toString()));
         assertEquals(1, jdbc.sql("""
                 SELECT count(*) FROM audit_events
                 WHERE subject_incident_id = :incident AND actor_user_id = :actor
