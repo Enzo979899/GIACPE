@@ -7,7 +7,11 @@ import dev.enzo.giacpe.alert.application.port.DetectionEventRepository.AcceptedE
 import dev.enzo.giacpe.alert.domain.model.Alert;
 import dev.enzo.giacpe.alert.domain.model.DetectionEvent;
 import dev.enzo.giacpe.alert.domain.model.DetectionPriority;
+import dev.enzo.giacpe.notification.application.NotificationEvent;
+import dev.enzo.giacpe.notification.application.NotificationEvent.Reference;
+import dev.enzo.giacpe.notification.application.NotificationEvent.Type;
 import dev.enzo.giacpe.shared.application.ApplicationException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,12 +33,14 @@ public class DetectionIngestionService {
     private final DetectionCameraLookup cameras;
 
     private final AlertReviewRepository alerts;
+    private final ApplicationEventPublisher publisher;
 
     public DetectionIngestionService(DetectionEventRepository events, DetectionCameraLookup cameras,
-                                     AlertReviewRepository alerts) {
+                                     AlertReviewRepository alerts, ApplicationEventPublisher publisher) {
         this.events = events;
         this.cameras = cameras;
         this.alerts = alerts;
+        this.publisher = publisher;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -85,6 +91,8 @@ public class DetectionIngestionService {
                 event.detectionType(), priority, Alert.Status.PENDING, false);
         AcceptedEvent accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority);
         events.insertStart(accepted, alert, new Alert.HistoryEntry(receivedAt, "Detection tracking started"));
+        publisher.publishEvent(NotificationEvent.central(Type.ALERT_CREATED,
+                "New alert: " + event.detectionType() + " (" + priority + ")", receivedAt, Reference.ALERT, alert.id()));
         return new Receipt(accepted, false);
     }
 
@@ -103,8 +111,16 @@ public class DetectionIngestionService {
         var priority = DetectionPriority.forType(event.detectionType());
         String description = "Detection updated: " + event.detectionType();
         if (priority.compareTo(alert.maxPriority()) > 0) {
-            events.raisePriority(alert.id(), priority);
-            description += " (maximum priority increased from " + alert.maxPriority() + " to " + priority + ")";
+            var incident = events.raisePriority(alert.id(), priority);
+            boolean historical = alert.status() == Alert.Status.DISCARDED
+                    || incident.filter(value -> !value.isActive()).isPresent();
+            String increase = "maximum priority increased from " + alert.maxPriority() + " to " + priority;
+            description += " (" + increase + ")";
+            publisher.publishEvent(NotificationEvent.central(
+                    historical ? Type.HISTORICAL_PRIORITY_INCREASED : Type.ACTIVE_PRIORITY_INCREASED,
+                    (historical ? "Historical update: " : "Active situation: ") + increase, receivedAt,
+                    incident.isPresent() ? Reference.INCIDENT : Reference.ALERT,
+                    incident.isPresent() ? incident.get().id() : alert.id()));
         }
 
         var accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority);
