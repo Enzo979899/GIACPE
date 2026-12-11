@@ -50,6 +50,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/activate").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/me", "/api/notifications")
                         .authenticated()
+                        .requestMatchers(HttpMethod.PUT, "/api/notifications/*/read")
+                        .authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/dashboard/active-attention")
+                        .hasAnyRole("GLOBAL_ADMIN", "MANAGER", "FIELD_OFFICER")
                         .requestMatchers(HttpMethod.POST, "/api/users/activation")
                         .permitAll()
                         .requestMatchers(HttpMethod.POST,

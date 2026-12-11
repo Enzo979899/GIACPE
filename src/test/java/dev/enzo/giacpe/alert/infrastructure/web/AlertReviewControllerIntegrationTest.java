@@ -97,7 +97,6 @@ class AlertReviewControllerIntegrationTest {
             jdbc.sql("DELETE FROM resolution_requests WHERE incident_id IN (SELECT id FROM incidents WHERE alert_id = :id)")
                     .param("id", alert).update();
             jdbc.sql("DELETE FROM alert_history WHERE alert_id = :id").param("id", alert).update();
-            // The incident and the confirmed alert must disappear together.
             jdbc.sql("""
                     WITH deleted_incident AS (DELETE FROM incidents WHERE alert_id = :id)
                     DELETE FROM alerts WHERE id = :id
@@ -110,6 +109,97 @@ class AlertReviewControllerIntegrationTest {
                     .param("id", reviewer).update();
             jdbc.sql("DELETE FROM users WHERE id = :id").param("id", reviewer).update();
         }
+    }
+
+    @Test
+    void refreshedActiveAttentionReplacesConfirmedAlertsAndScopesIncidentsToAssignedOfficers() throws Exception {
+        String dashboard = "/api/dashboard/active-attention";
+        MockHttpSession manager = login(UserRole.MANAGER);
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        MockHttpSession officer = login(UserRole.FIELD_OFFICER);
+        UUID officerId = reviewers.getLast();
+        UUID older = pending(true);
+        UUID newer = pending(true);
+        UUID discarded = pending(true);
+
+        mvc.perform(get(dashboard)).andExpect(status().isUnauthorized());
+        mvc.perform(get(dashboard).session(manager))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(older.toString()))
+                .andExpect(jsonPath("$[0].type").value("ALERT"))
+                .andExpect(jsonPath("$[0].status").value("PENDING"))
+                .andExpect(jsonPath("$[0].cameraId").value(cameraId.toString()))
+                .andExpect(jsonPath("$[0].zoneId").value(zoneId.toString()));
+
+        UUID incident = confirm(newer, manager);
+        mvc.perform(post(ALERTS + "/{id}/discard", discarded).session(admin).with(csrf()))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(dashboard).session(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[1].id").value(incident.toString()))
+                .andExpect(jsonPath("$[1].type").value("INCIDENT"))
+                .andExpect(jsonPath("$[1].status").value("OPEN"));
+        mvc.perform(get(dashboard).session(officer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+
+        mvc.perform(assign(incident, officerId, admin).with(csrf())).andExpect(status().isOk());
+        mvc.perform(post(ACTIVATION, incident).session(admin).with(csrf())).andExpect(status().isOk());
+        mvc.perform(get(dashboard).session(officer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(incident.toString()))
+                .andExpect(jsonPath("$[0].status").value("IN_PROGRESS"))
+                .andExpect(jsonPath("$[0].responsibleOfficerId").value(officerId.toString()));
+
+        mvc.perform(exceptionalClosure(incident, admin, "Situation controlled").with(csrf()))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(dashboard).session(manager))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(get("/api/incidents/{id}", incident).session(admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("RESOLVED"));
+        mvc.perform(get(ALERTS + "/{id}", discarded).session(manager))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.alert.status").value("DISCARDED"));
+    }
+
+    @Test
+    void readingANotificationIsIdempotentAndLimitedToItsRecipient() throws Exception {
+        String inbox = "/api/notifications";
+        String read = inbox + "/{id}/read";
+        MockHttpSession manager = login(UserRole.MANAGER);
+        UUID managerId = reviewers.getLast();
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        UUID adminId = reviewers.getLast();
+        UUID notification = UUID.randomUUID();
+        UUID alert = pending(true);
+        for (UUID recipient : List.of(managerId, adminId)) {
+            jdbc.sql("""
+                    INSERT INTO internal_notifications
+                        (id, recipient_id, event_type, description, occurred_at, reference_type, reference_id)
+                    VALUES (:id, :recipient, 'ALERT_CREATED', 'New alert', now(), 'ALERT', :alert)
+                    """).param("id", notification).param("recipient", recipient).param("alert", alert).update();
+        }
+
+        mvc.perform(get(inbox).session(manager))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].readStatus").value("PENDING"));
+        mvc.perform(put(read, notification).session(manager)).andExpect(status().isForbidden());
+        mvc.perform(put(read, notification).with(csrf())).andExpect(status().isUnauthorized());
+        mvc.perform(put(read, notification).session(login(UserRole.FIELD_OFFICER)).with(csrf()))
+                .andExpect(status().isNotFound());
+        mvc.perform(put(read, notification).session(manager).with(csrf())).andExpect(status().isNoContent());
+        String firstRead = jdbc.sql("""
+                SELECT read_at::text FROM internal_notifications WHERE id = :id AND recipient_id = :recipient
+                """).param("id", notification).param("recipient", managerId).query(String.class).single();
+        mvc.perform(put(read, notification).session(manager).with(csrf())).andExpect(status().isNoContent());
+        assertEquals(firstRead, jdbc.sql("""
+                SELECT read_at::text FROM internal_notifications WHERE id = :id AND recipient_id = :recipient
+                """).param("id", notification).param("recipient", managerId).query(String.class).single());
+        mvc.perform(get(inbox).session(manager))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].readStatus").value("READ"))
+                .andExpect(jsonPath("$[0].readAt").isNotEmpty());
+        mvc.perform(get(inbox).session(admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].readStatus").value("PENDING"));
+        assertEquals("PENDING", alertStatus(alert));
     }
 
     @Test
