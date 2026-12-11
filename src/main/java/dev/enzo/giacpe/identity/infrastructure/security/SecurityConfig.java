@@ -87,20 +87,21 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.DELETE, "/api/floors/*", "/api/floor-plans/*",
                                 "/api/floor-plans/*/cameras/*", "/api/floor-plans/*/zones/*")
                         .hasRole("GLOBAL_ADMIN")
-                        .requestMatchers(HttpMethod.GET, "/api/alerts", "/api/alerts/*")
+                        .requestMatchers(HttpMethod.GET, "/api/alerts", "/api/alerts/*", "/api/alerts/*/history")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
                         .requestMatchers(HttpMethod.POST, "/api/alerts/*/confirmation", "/api/alerts/*/discard",
                                 "/api/incidents/*/activation", "/api/incidents/*/assignment",
                                 "/api/incidents/*/resolution-requests/*/rejection",
                                 "/api/incidents/*/resolution-requests/*/approval", "/api/incidents/*/exceptional-closure")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
-                        .requestMatchers(HttpMethod.PUT, "/api/incidents/*/assignment")
+                        .requestMatchers(HttpMethod.PUT, "/api/incidents/*/assignment", "/api/incidents/*/report")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
                         .requestMatchers(HttpMethod.DELETE, "/api/incidents/*/assignment")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
                         .requestMatchers(HttpMethod.POST, "/api/incidents/*/resolution-requests")
                         .hasAnyRole("GLOBAL_ADMIN", "FIELD_OFFICER")
-                        .requestMatchers(HttpMethod.GET, "/api/incidents", "/api/incidents/*")
+                        .requestMatchers(HttpMethod.GET, "/api/incidents", "/api/incidents/*",
+                                "/api/incidents/*/history", "/api/incidents/*/report")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER", "FIELD_OFFICER")
                         .anyRequest().denyAll()
                 )
