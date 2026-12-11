@@ -66,7 +66,7 @@ class DetectionIngestionController {
 
     record EventRequest(UUID eventId, UUID situationId, String kind, JsonNode sequence,
                         UUID cameraId, UUID zoneId, JsonNode detectionType, String priority, JsonNode detectedAt,
-                        JsonNode endReason) {
+                        JsonNode endReason, JsonNode recovered) {
 
         DetectionEvent toEvent() {
             if (sequence == null || !sequence.isIntegralNumber() || !sequence.canConvertToLong()) {
@@ -78,10 +78,14 @@ class DetectionIngestionController {
             if (endReason != null && !endReason.isNull() && !endReason.isTextual()) {
                 throw new ApplicationException(INVALID_INPUT, "End reason must be text");
             }
+            if (recovered != null && !recovered.isNull() && !recovered.isBoolean()) {
+                throw new ApplicationException(INVALID_INPUT, "Recovered must be a boolean");
+            }
             return new DetectionEvent(eventId, situationId, parseEnum(DetectionEvent.Kind.class, kind, "kind"),
                     sequence.longValue(), cameraId, zoneId, detectionType.asText(),
                     priority == null ? null : parseEnum(Alert.Priority.class, priority, "priority"),
-                    parseDetectedAt(), endReason == null || endReason.isNull() ? null : endReason.asText());
+                    parseDetectedAt(), endReason == null || endReason.isNull() ? null : endReason.asText(),
+                    recovered != null && recovered.asBoolean());
         }
 
         private static <T extends Enum<T>> T parseEnum(Class<T> type, String value, String field) {
