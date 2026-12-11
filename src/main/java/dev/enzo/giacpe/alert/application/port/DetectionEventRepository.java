@@ -22,5 +22,6 @@ public interface DetectionEventRepository {
 
     Optional<Incident> raisePriority(UUID alertId, Alert.Priority priority);
 
-    record AcceptedEvent(DetectionEvent event, UUID alertId, Instant receivedAt, Alert.Priority officialPriority) {}
+    record AcceptedEvent(DetectionEvent event, UUID alertId, Instant receivedAt,
+                         Alert.Priority officialPriority, Alert.Priority previousMaxPriority) {}
 }

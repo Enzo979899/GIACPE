@@ -4,6 +4,7 @@ import dev.enzo.giacpe.alert.application.port.IncidentActivationRepository;
 import dev.enzo.giacpe.alert.application.port.IncidentAssignmentRepository;
 import dev.enzo.giacpe.alert.application.port.IncidentQuery;
 import dev.enzo.giacpe.alert.application.port.IncidentResolutionRepository;
+import dev.enzo.giacpe.alert.application.IncidentReport.Status;
 import dev.enzo.giacpe.alert.domain.model.Alert;
 import dev.enzo.giacpe.alert.domain.model.Incident;
 import org.springframework.jdbc.core.RowMapper;
@@ -26,6 +27,20 @@ public class PostgresIncidentRepositoryAdapter implements IncidentActivationRepo
             Alert.Priority.valueOf(rs.getString("max_priority")),
             Incident.Status.valueOf(rs.getString("status")),
             rs.getObject("responsible_officer_id", UUID.class));
+
+    private static final String SELECT_VIEW = """
+            SELECT i.*, EXISTS (SELECT 1 FROM incident_reports r WHERE r.incident_id = i.id) AS has_report
+            FROM incidents i
+            """;
+
+    private static final RowMapper<View> VIEW = (row, index) -> {
+        Incident incident = INCIDENT.mapRow(row, index);
+        Status reportStatus = null;
+        if (incident.status() == Incident.Status.RESOLVED) {
+            reportStatus = row.getBoolean("has_report") ? Status.COMPLETED : Status.PENDING;
+        }
+        return new View(incident, reportStatus);
+    };
 
     private final JdbcClient jdbc;
 
@@ -121,21 +136,18 @@ public class PostgresIncidentRepositoryAdapter implements IncidentActivationRepo
     }
 
     @Override
-    public List<Incident> list(Optional<UUID> officerScope) {
-        return jdbc.sql("""
-                SELECT id, alert_id, camera_id, zone_id, max_priority, status, responsible_officer_id
-                FROM incidents
+    public List<View> list(Optional<UUID> officerScope) {
+        return jdbc.sql(SELECT_VIEW + """
                 WHERE CAST(:officerId AS uuid) IS NULL OR responsible_officer_id = :officerId
                 ORDER BY id
-                """).param("officerId", officerScope.orElse(null)).query(INCIDENT).list();
+                """).param("officerId", officerScope.orElse(null)).query(VIEW).list();
     }
 
     @Override
-    public Optional<Incident> find(UUID incidentId, Optional<UUID> officerScope) {
-        return jdbc.sql("""
-                SELECT id, alert_id, camera_id, zone_id, max_priority, status, responsible_officer_id
-                FROM incidents WHERE id = :id
+    public Optional<View> find(UUID incidentId, Optional<UUID> officerScope) {
+        return jdbc.sql(SELECT_VIEW + """
+                WHERE id = :id
                 AND (CAST(:officerId AS uuid) IS NULL OR responsible_officer_id = :officerId)
-                """).param("id", incidentId).param("officerId", officerScope.orElse(null)).query(INCIDENT).optional();
+                """).param("id", incidentId).param("officerId", officerScope.orElse(null)).query(VIEW).optional();
     }
 }

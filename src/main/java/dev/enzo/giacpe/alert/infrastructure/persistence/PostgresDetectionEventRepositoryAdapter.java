@@ -21,7 +21,7 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
 
     private static final String SELECT_EVENT = """
             SELECT event_id, situation_id, kind, sequence, alert_id, camera_id, zone_id,
-                   detection_type, priority, detected_at, received_at, official_priority, end_reason
+                   detection_type, priority, detected_at, received_at, official_priority, end_reason, recovered, previous_max_priority
             FROM detection_events
             """;
 
@@ -36,10 +36,11 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
                     row.getString("detection_type"),
                     readPriority(row.getString("priority")),
                     row.getObject("detected_at", OffsetDateTime.class).toInstant(),
-                    row.getString("end_reason")),
+                    row.getString("end_reason"), row.getBoolean("recovered")),
                     row.getObject("alert_id", UUID.class),
                     row.getObject("received_at", OffsetDateTime.class).toInstant(),
-                    readPriority(row.getString("official_priority")));
+                    readPriority(row.getString("official_priority")),
+                    readPriority(row.getString("previous_max_priority")));
 
     private final JdbcClient jdbc;
 
@@ -91,16 +92,18 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
         jdbc.sql("""
                 INSERT INTO detection_events (event_id, situation_id, kind, sequence, alert_id, camera_id,
                                               zone_id, detection_type, priority, detected_at, received_at,
-                                              official_priority, end_reason)
+                                              official_priority, end_reason, recovered, previous_max_priority)
                 VALUES (:event, :situation, :kind, :sequence, :alert, :camera,
-                        :zone, :type, :priority, :detected, :received, :officialPriority, :endReason)
+                        :zone, :type, :priority, :detected, :received, :officialPriority, :endReason,
+                        :recovered, :previousMaxPriority)
                 """).param("event", event.eventId()).param("situation", event.situationId())
                 .param("kind", event.kind().name()).param("sequence", event.sequence()).param("alert", accepted.alertId())
                 .param("camera", event.cameraId()).param("zone", event.zoneId()).param("type", event.detectionType())
                 .param("priority", priorityName(event.reportedPriority())).param("detected", event.detectedAt().atOffset(ZoneOffset.UTC))
                 .param("received", accepted.receivedAt().atOffset(ZoneOffset.UTC))
                 .param("officialPriority", priorityName(accepted.officialPriority()))
-                .param("endReason", event.endReason()).update();
+                .param("endReason", event.endReason()).param("recovered", event.recovered())
+                .param("previousMaxPriority", priorityName(accepted.previousMaxPriority())).update();
 
         jdbc.sql("""
                 INSERT INTO alert_history (alert_id, occurred_at, description)

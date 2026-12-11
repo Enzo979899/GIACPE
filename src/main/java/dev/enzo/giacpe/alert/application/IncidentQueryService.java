@@ -3,7 +3,7 @@ package dev.enzo.giacpe.alert.application;
 import dev.enzo.giacpe.alert.application.port.ActiveCentralOperatorLookup;
 import dev.enzo.giacpe.alert.application.port.FieldOfficerLookup;
 import dev.enzo.giacpe.alert.application.port.IncidentQuery;
-import dev.enzo.giacpe.alert.domain.model.Incident;
+import dev.enzo.giacpe.alert.application.port.IncidentQuery.View;
 import dev.enzo.giacpe.shared.application.ApplicationException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -32,11 +32,11 @@ public class IncidentQueryService {
         this.officers = officers;
     }
 
-    public List<Incident> list() {
+    public List<View> list() {
         return incidents.list(officerScope());
     }
 
-    public Incident detail(UUID incidentId) {
+    public View detail(UUID incidentId) {
         return incidents.find(incidentId, officerScope())
                 .orElseThrow(() -> new ApplicationException(NOT_FOUND, "Incident not found"));
     }

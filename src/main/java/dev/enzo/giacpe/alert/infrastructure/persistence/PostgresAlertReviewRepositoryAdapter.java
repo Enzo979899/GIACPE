@@ -72,9 +72,10 @@ public class PostgresAlertReviewRepositoryAdapter implements AlertReviewReposito
                 INSERT INTO audit_events (event_type, actor_user_id, subject_alert_id, details)
                 VALUES (:eventType, :actorId, :alertId, jsonb_build_object(
                     'evidenceAvailable', CAST(:evidenceAvailable AS boolean),
-                    'justification', CAST(:justification AS text)))
+                    'justification', CAST(:justification AS text),
+                    'previousStatus', 'PENDING', 'newStatus', CAST(:status AS text)))
                 """).param("eventType", "ALERT_" + status.name()).param("actorId", reviewerId)
-                .param("alertId", alertId).param("evidenceAvailable", evidenceAvailable)
+                .param("alertId", alertId).param("status", status.name()).param("evidenceAvailable", evidenceAvailable)
                 .param("justification", justification).update();
     }
 
@@ -88,8 +89,8 @@ public class PostgresAlertReviewRepositoryAdapter implements AlertReviewReposito
                 .param("maxPriority", incident.maxPriority().name()).param("status", incident.status().name())
                 .update();
         jdbc.sql("""
-                INSERT INTO audit_events (event_type, actor_user_id, subject_incident_id)
-                VALUES ('INCIDENT_OPENED', :actorId, :incidentId)
+                INSERT INTO audit_events (event_type, actor_user_id, subject_incident_id, details)
+                VALUES ('INCIDENT_OPENED', :actorId, :incidentId, jsonb_build_object('newStatus', 'OPEN'))
                 """).param("actorId", reviewerId).param("incidentId", incident.id()).update();
     }
 }
