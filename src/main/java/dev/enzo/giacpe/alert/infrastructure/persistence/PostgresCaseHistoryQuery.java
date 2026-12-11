@@ -40,6 +40,14 @@ public class PostgresCaseHistoryQuery implements CaseHistoryQuery {
                                    THEN official_priority END) AS details
                     FROM detection_events WHERE alert_id = :alertId
                     UNION ALL
+                    SELECT 'DETECTION_COMMUNICATION', 'PERDIDA_DE_COMUNICACION', o.occurred_at, 0,
+                           NULL, NULL, NULL, NULL, NULL,
+                           jsonb_build_object('situationId', t.situation_id, 'cameraId', o.camera_id,
+                               'causeKnown', o.cause IS NOT NULL, 'cause', o.cause, 'trackingIncomplete', true)
+                    FROM interrupted_detection_tracking t
+                    JOIN detection_communication_outages o ON o.id = t.outage_id
+                    WHERE t.alert_id = :alertId
+                    UNION ALL
                     SELECT 'ALERT_HISTORY', 'TRACKING_NOTE', occurred_at, id,
                            NULL, NULL, NULL, NULL, NULL, jsonb_build_object('description', description)
                     FROM alert_history WHERE alert_id = :alertId
