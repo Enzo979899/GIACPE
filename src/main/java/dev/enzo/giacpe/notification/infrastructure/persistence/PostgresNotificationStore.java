@@ -1,19 +1,20 @@
 package dev.enzo.giacpe.notification.infrastructure.persistence;
 
 import dev.enzo.giacpe.notification.application.NotificationEvent;
+import dev.enzo.giacpe.notification.application.NotificationInboxEntry;
+import dev.enzo.giacpe.notification.application.port.NotificationQuery;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
-import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
 @Repository
-public class PostgresNotificationStore {
+public class PostgresNotificationStore implements NotificationQuery {
 
     private final JdbcClient jdbc;
 
@@ -42,7 +43,8 @@ public class PostgresNotificationStore {
                 .update();
     }
 
-    public List<Entry> inbox(String email) {
+    @Override
+    public List<NotificationInboxEntry> findInboxByEmail(String email) {
         return jdbc.sql("""
                 SELECT n.id, n.event_type, n.description, n.occurred_at, n.reference_type, n.reference_id
                 FROM internal_notifications n JOIN users u ON n.recipient_id = u.id
@@ -50,12 +52,10 @@ public class PostgresNotificationStore {
                 ORDER BY n.occurred_at DESC, n.id DESC
                 """)
                 .param("email", email)
-                .query((row, index) -> new Entry(row.getObject("id", UUID.class), row.getString("event_type"),
+                .query((row, index) -> new NotificationInboxEntry(row.getObject("id", UUID.class),
+                        row.getString("event_type"),
                         row.getString("description"), row.getObject("occurred_at", OffsetDateTime.class).toInstant(),
                         row.getString("reference_type"), row.getObject("reference_id", UUID.class)))
                 .list();
     }
-
-    public record Entry(UUID id, String eventType, String description, Instant occurredAt,
-                        String referenceType, UUID referenceId) {}
 }
