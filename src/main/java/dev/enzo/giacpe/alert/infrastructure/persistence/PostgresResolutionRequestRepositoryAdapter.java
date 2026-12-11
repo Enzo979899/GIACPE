@@ -2,6 +2,10 @@ package dev.enzo.giacpe.alert.infrastructure.persistence;
 
 import dev.enzo.giacpe.alert.application.port.ResolutionRequestRepository;
 import dev.enzo.giacpe.alert.domain.model.ResolutionRequest;
+import dev.enzo.giacpe.notification.application.NotificationEvent;
+import dev.enzo.giacpe.notification.application.NotificationEvent.Reference;
+import dev.enzo.giacpe.notification.application.NotificationEvent.Type;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -19,8 +23,11 @@ public class PostgresResolutionRequestRepositoryAdapter implements ResolutionReq
 
     private final JdbcClient jdbc;
 
-    public PostgresResolutionRequestRepositoryAdapter(JdbcClient jdbc) {
+    private final ApplicationEventPublisher publisher;
+
+    public PostgresResolutionRequestRepositoryAdapter(JdbcClient jdbc, ApplicationEventPublisher publisher) {
         this.jdbc = jdbc;
+        this.publisher = publisher;
     }
 
     @Override
@@ -67,19 +74,38 @@ public class PostgresResolutionRequestRepositoryAdapter implements ResolutionReq
 
     private boolean transitionPending(UUID incidentId, UUID requestId, UUID actorId, String reason,
                                       ResolutionRequest.Status status) {
-        return jdbc.sql("""
+        var transition = jdbc.sql("""
                 WITH transitioned AS (
                     UPDATE resolution_requests SET status = :status
                     WHERE incident_id = :incident AND status = 'PENDING'
                       AND (CAST(:requestId AS uuid) IS NULL OR id = :requestId)
-                    RETURNING id, incident_id, status
+                    RETURNING id, incident_id, author_id, status
+                ), audited AS (
+                    INSERT INTO audit_events (event_type, actor_user_id, subject_incident_id, details)
+                    SELECT 'RESOLUTION_REQUEST_' || status, :actor, incident_id,
+                           jsonb_build_object('resolutionRequestId', id, 'status', status, 'reason', CAST(:reason AS text))
+                    FROM transitioned
                 )
-                INSERT INTO audit_events (event_type, actor_user_id, subject_incident_id, details)
-                SELECT 'RESOLUTION_REQUEST_' || status, :actor, incident_id,
-                       jsonb_build_object('resolutionRequestId', id, 'status', status, 'reason', CAST(:reason AS text))
-                FROM transitioned
+                SELECT id, author_id FROM transitioned
                 """).param("incident", incidentId).param("requestId", requestId)
                 .param("status", status.name()).param("actor", actorId).param("reason", reason)
-                .update() == 1;
+                .query((row, index) -> new RequestRecipient(row.getObject("id", UUID.class),
+                        row.getObject("author_id", UUID.class)))
+                .optional();
+
+        transition.ifPresent(request -> {
+            Type type = switch (status) {
+                case APPROVED -> Type.RESOLUTION_REQUEST_APPROVED;
+                case REJECTED -> Type.RESOLUTION_REQUEST_REJECTED;
+                case CANCELLED -> Type.RESOLUTION_REQUEST_CANCELLED;
+                case PENDING -> throw new IllegalArgumentException("Expected a final request status");
+            };
+            String description = "Resolution request for incident " + incidentId + " (" + status + ")";
+            publisher.publishEvent(NotificationEvent.individual(type, description,
+                    Reference.RESOLUTION_REQUEST, request.id(), request.authorId()));
+        });
+        return transition.isPresent();
     }
+
+    private record RequestRecipient(UUID id, UUID authorId) {}
 }
