@@ -37,6 +37,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -96,6 +97,7 @@ class AlertReviewControllerIntegrationTest {
                     """).param("id", alert).update();
             jdbc.sql("DELETE FROM resolution_requests WHERE incident_id IN (SELECT id FROM incidents WHERE alert_id = :id)")
                     .param("id", alert).update();
+            jdbc.sql("DELETE FROM detection_events WHERE alert_id = :id").param("id", alert).update();
             jdbc.sql("DELETE FROM alert_history WHERE alert_id = :id").param("id", alert).update();
             jdbc.sql("""
                     WITH deleted_incident AS (DELETE FROM incidents WHERE alert_id = :id)
@@ -752,12 +754,133 @@ class AlertReviewControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("IN_PROGRESS"))
                 .andExpect(jsonPath("$.responsibleOfficerId").value(nullValue()));
+        mvc.perform(get("/api/incidents/{id}/history", incident).session(manager))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entries[?(@.type == 'INCIDENT_OFFICER_REMOVED')].details.previousResponsibleOfficerId",
+                        hasItems(officerId.toString())))
+                .andExpect(jsonPath("$.entries[?(@.type == 'RESOLUTION_REQUEST_CANCELLED')].details.reason",
+                        hasItems("Responsible officer lost field access")));
         assertEquals(List.of("RESOLUTION_REQUEST_CANCELLED"), terminalRequestEvents(incident, request));
         mvc.perform(get("/api/notifications").session(manager))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2))
                 .andExpect(jsonPath("$[0].eventType").value("INCIDENT_OFFICER_DEACTIVATED"))
                 .andExpect(jsonPath("$[0].referenceId").value(incident.toString()));
+    }
+
+    @Test
+    void historyCombinesRecoveredDetectionsAndAuditedActionsAcrossTheLinkedCase() throws Exception {
+        MockHttpSession manager = login(UserRole.MANAGER);
+        MockHttpSession assigned = login(UserRole.FIELD_OFFICER);
+        UUID assignedId = reviewers.getLast();
+        MockHttpSession outsider = login(UserRole.FIELD_OFFICER);
+        UUID alert = pending(true);
+        UUID incident = confirm(alert, manager);
+        UUID event = UUID.randomUUID();
+        UUID start = UUID.randomUUID();
+        jdbc.sql("""
+                INSERT INTO detection_events (event_id, situation_id, kind, sequence, alert_id, camera_id,
+                    zone_id, detection_type, detected_at, received_at, official_priority)
+                VALUES (:start, :start, 'INICIO', 1, :alert, :camera, :zone, 'MOTION',
+                    '2026-01-01T10:00:00Z', '2026-01-01T10:30:00Z', 'LOW')
+                """).param("start", start).param("alert", alert).param("camera", cameraId)
+                .param("zone", zoneId).update();
+        jdbc.sql("""
+                INSERT INTO detection_events (event_id, situation_id, kind, sequence, alert_id, camera_id,
+                    zone_id, detection_type, priority, detected_at, received_at, official_priority, recovered, previous_max_priority)
+                VALUES (:event, :start, 'ACTUALIZACION', 2, :alert, :camera, :zone, 'MOTION', 'LOW',
+                    '2026-01-01T10:00:00Z', '2026-01-01T11:00:00Z', 'HIGH', TRUE, 'LOW')
+                """).param("event", event).param("start", start).param("alert", alert).param("camera", cameraId)
+                .param("zone", zoneId).update();
+        mvc.perform(assign(incident, assignedId, manager).with(csrf())).andExpect(status().isOk());
+        mvc.perform(post(ACTIVATION, incident).session(manager).with(csrf())).andExpect(status().isOk());
+        mvc.perform(submission(incident, assigned).with(csrf())).andExpect(status().isCreated());
+        UUID request = pendingRequestId(incident);
+        mvc.perform(rejection(incident, request, manager, "More checks needed").with(csrf()))
+                .andExpect(status().isNoContent());
+        jdbc.sql("UPDATE cameras SET zone_id = NULL, status = 'INACTIVE' WHERE id = :id")
+                .param("id", cameraId).update();
+        jdbc.sql("UPDATE zones SET status = 'INACTIVE' WHERE id = :id").param("id", zoneId).update();
+
+        mvc.perform(get(ALERTS + "/{id}/history", alert).session(manager))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.incidentId").value(incident.toString()))
+                .andExpect(jsonPath("$.cameraId").value(cameraId.toString()))
+                .andExpect(jsonPath("$.zoneId").value(zoneId.toString()))
+                .andExpect(jsonPath("$.entries[0].eventId").value(start.toString()))
+                .andExpect(jsonPath("$.entries[0].recovered").doesNotExist())
+                .andExpect(jsonPath("$.entries[1].eventId").value(event.toString()))
+                .andExpect(jsonPath("$.entries[1].recovered").value(true))
+                .andExpect(jsonPath("$.entries[1].detectedAt").value("2026-01-01T10:00:00Z"))
+                .andExpect(jsonPath("$.entries[1].receivedAt").value("2026-01-01T11:00:00Z"))
+                .andExpect(jsonPath("$.entries[1].details.previousMaxPriority").value("LOW"))
+                .andExpect(jsonPath("$.entries[1].details.newMaxPriority").value("HIGH"))
+                .andExpect(jsonPath("$.entries[2].type").value("ALERT_CONFIRMED"))
+                .andExpect(jsonPath("$.entries[*].type", hasItems("INCIDENT_OPENED", "INCIDENT_OFFICER_ASSIGNED",
+                        "INCIDENT_ACTIVATED", "RESOLUTION_REQUEST_SUBMITTED", "RESOLUTION_REQUEST_REJECTED")))
+                .andExpect(jsonPath("$.entries[?(@.type == 'RESOLUTION_REQUEST_SUBMITTED')].details.description",
+                        hasItems("Patrol checked the area")))
+                .andExpect(jsonPath("$.entries[?(@.type == 'RESOLUTION_REQUEST_REJECTED')].details.reason",
+                        hasItems("More checks needed")));
+        mvc.perform(get("/api/incidents/{id}/history", incident).session(assigned))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.alertId").value(alert.toString()));
+        mvc.perform(get("/api/incidents/{id}/history", incident).session(outsider))
+                .andExpect(status().isNotFound());
+        mvc.perform(get(ALERTS + "/{id}/history", alert).session(assigned))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void resolvedIncidentReportIsSavedOnceAndDoesNotChangeTheOperationalState() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        MockHttpSession manager = login(UserRole.MANAGER);
+        UUID managerId = reviewers.getLast();
+        MockHttpSession outsider = login(UserRole.FIELD_OFFICER);
+        UUID incident = incidentWithPendingRequest(admin);
+        String report = "/api/incidents/{id}/report";
+        String payload = """
+                {"content":"Area checked by patrol"}
+                """;
+        mvc.perform(put(report, incident).session(manager).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isConflict());
+
+        mvc.perform(approval(incident, pendingRequestId(incident), manager).with(csrf()))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(report, incident).session(manager))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"));
+        mvc.perform(get(report, incident).session(outsider)).andExpect(status().isNotFound());
+        mvc.perform(put(report, incident).session(outsider).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isForbidden());
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(put(report, incident).session(manager).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON).content(payload))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("COMPLETED"))
+                    .andExpect(jsonPath("$.authorId").value(managerId.toString()))
+                    .andExpect(jsonPath("$.completedAt").isNotEmpty());
+        }
+        mvc.perform(put(report, incident).session(manager).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"content":"Different text"}
+                                """))
+                .andExpect(status().isConflict());
+        mvc.perform(get(report, incident).session(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.alertId").value(alerts.getLast().toString()))
+                .andExpect(jsonPath("$.content").value("Area checked by patrol"));
+        mvc.perform(get("/api/incidents/{id}", incident).session(manager))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("RESOLVED"))
+                .andExpect(jsonPath("$.maxPriority").value("HIGH"))
+                .andExpect(jsonPath("$.humanReportStatus").value("COMPLETED"));
+        mvc.perform(get("/api/incidents/{id}/history", incident).session(manager))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entries[?(@.type == 'INCIDENT_RESOLVED')].details.mode", hasItems("NORMAL")))
+                .andExpect(jsonPath("$.entries[?(@.type == 'INCIDENT_REPORT_COMPLETED')].actorId",
+                        org.hamcrest.Matchers.contains(managerId.toString())));
     }
 
     @Test
