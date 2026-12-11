@@ -8,6 +8,10 @@ import dev.enzo.giacpe.alert.application.port.ResolutionRequestRepository;
 import dev.enzo.giacpe.alert.domain.model.Incident;
 import dev.enzo.giacpe.alert.domain.model.ResolutionRequest;
 import dev.enzo.giacpe.shared.application.ApplicationException;
+import dev.enzo.giacpe.notification.application.NotificationEvent;
+import dev.enzo.giacpe.notification.application.NotificationEvent.Reference;
+import dev.enzo.giacpe.notification.application.NotificationEvent.Type;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -27,15 +31,17 @@ public class ResolutionRequestService {
     private final ActiveGlobalAdministratorLookup administrators;
     private final FieldOfficerLookup officers;
     private final ActiveCentralOperatorLookup operators;
+    private final ApplicationEventPublisher publisher;
 
     public ResolutionRequestService(IncidentResolutionRepository incidents, ResolutionRequestRepository requests,
                                     ActiveGlobalAdministratorLookup administrators, FieldOfficerLookup officers,
-                                    ActiveCentralOperatorLookup operators) {
+                                    ActiveCentralOperatorLookup operators, ApplicationEventPublisher publisher) {
         this.incidents = incidents;
         this.requests = requests;
         this.administrators = administrators;
         this.officers = officers;
         this.operators = operators;
+        this.publisher = publisher;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -60,8 +66,12 @@ public class ResolutionRequestService {
             throw new ApplicationException(CONFLICT, "Assign a responsible officer before requesting resolution");
         }
 
-        return requests.recordSubmission(ResolutionRequest.submit(incident.id(), author, description, reason, Instant.now()))
+        ResolutionRequest submitted = requests.recordSubmission(ResolutionRequest.submit(incident.id(), author, description, reason, Instant.now()))
                 .orElseThrow(() -> new ApplicationException(CONFLICT, "Incident already has a pending resolution request"));
+        publisher.publishEvent(NotificationEvent.central(Type.RESOLUTION_REQUEST_SUBMITTED,
+                "A resolution request was submitted for incident " + incidentId, submitted.submittedAt(),
+                Reference.RESOLUTION_REQUEST, submitted.id()));
+        return submitted;
     }
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")

@@ -10,6 +10,7 @@ import dev.enzo.giacpe.identity.domain.repository.UserRepository;
 import dev.enzo.giacpe.shared.application.ApplicationException;
 import dev.enzo.giacpe.shared.application.ApplicationException.Kind;
 import dev.enzo.giacpe.shared.application.CurrentActor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
@@ -30,14 +31,17 @@ public class UserAccessService {
     private final UserSessionRevocation sessions;
     private final ZoneLookup zones;
     private final CurrentActor currentActor;
+    private final ApplicationEventPublisher publisher;
 
     public UserAccessService(UserRepository users, UserAccessRepository access,
-                             UserSessionRevocation sessions, ZoneLookup zones, CurrentActor currentActor) {
+                             UserSessionRevocation sessions, ZoneLookup zones, CurrentActor currentActor,
+                             ApplicationEventPublisher publisher) {
         this.users = users;
         this.access = access;
         this.sessions = sessions;
         this.zones = zones;
         this.currentActor = currentActor;
+        this.publisher = publisher;
     }
 
     @PreAuthorize("hasRole('GLOBAL_ADMIN')")
@@ -113,14 +117,17 @@ public class UserAccessService {
             return ChangeResult.SUCCESS;
         }
 
-        User updated = user.changeAccess(role, enabled, Instant.now());
+        Instant changedAt = Instant.now();
+        User updated = user.changeAccess(role, enabled, changedAt);
         if (user.isActiveGlobalAdmin() && !updated.isActiveGlobalAdmin()
                 && !access.hasAnotherActiveGlobalAdmin(userId)) {
             access.appendAuditEvent("LAST_GLOBAL_ADMIN_CHANGE_REJECTED", actor.getUserId(), user, updated);
             return ChangeResult.LAST_ACTIVE_GLOBAL_ADMIN;
         }
 
-        if (user.getUserRole() == UserRole.FIELD_OFFICER && (role != UserRole.FIELD_OFFICER || !enabled)) {
+        boolean officerAccessRemoved = user.getUserRole() == UserRole.FIELD_OFFICER
+                && (role != UserRole.FIELD_OFFICER || !enabled);
+        if (officerAccessRemoved) {
             var assignment = requireFieldOfficer(userId);
             access.changePrimaryZone(actor.getUserId(), userId, assignment.zoneId(), null);
         }
@@ -129,6 +136,9 @@ public class UserAccessService {
                 ? "USER_DEACTIVATED"
                 : "USER_ACCESS_CHANGED";
         access.appendAuditEvent(eventType, actor.getUserId(), user, updated);
+        if (officerAccessRemoved) {
+            publisher.publishEvent(new FieldOfficerAccessRemoved(userId, actor.getUserId(), changedAt));
+        }
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {

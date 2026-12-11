@@ -2,6 +2,7 @@ package dev.enzo.giacpe.alert.application.port;
 
 import dev.enzo.giacpe.alert.domain.model.Alert;
 import dev.enzo.giacpe.alert.domain.model.DetectionEvent;
+import dev.enzo.giacpe.alert.domain.model.Incident;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -19,7 +20,7 @@ public interface DetectionEventRepository {
 
     void append(AcceptedEvent event, Alert.HistoryEntry history);
 
-    void raisePriority(UUID alertId, Alert.Priority priority);
+    Optional<Incident> raisePriority(UUID alertId, Alert.Priority priority);
 
     record AcceptedEvent(DetectionEvent event, UUID alertId, Instant receivedAt, Alert.Priority officialPriority) {}
 }

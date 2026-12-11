@@ -48,7 +48,7 @@ public class SecurityConfig {
                                 "/api/auth/login"
                         ).permitAll()
                         .requestMatchers(HttpMethod.GET, "/activate").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/auth/me")
+                        .requestMatchers(HttpMethod.GET, "/api/auth/me", "/api/notifications")
                         .authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/users/activation")
                         .permitAll()

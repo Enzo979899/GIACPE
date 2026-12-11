@@ -18,7 +18,7 @@ import java.util.UUID;
 public class PostgresIncidentRepositoryAdapter implements IncidentActivationRepository, IncidentAssignmentRepository,
         IncidentQuery, IncidentResolutionRepository {
 
-    private static final RowMapper<Incident> INCIDENT = (rs, rowNum) -> new Incident(
+    static final RowMapper<Incident> INCIDENT = (rs, rowNum) -> new Incident(
             rs.getObject("id", UUID.class),
             rs.getObject("alert_id", UUID.class),
             rs.getObject("camera_id", UUID.class),
@@ -59,6 +59,15 @@ public class PostgresIncidentRepositoryAdapter implements IncidentActivationRepo
                 .param("previousStatus", incident.status().name()).param("newStatus", activated.status().name())
                 .update();
         return activated;
+    }
+
+    @Override
+    public List<Incident> lockActiveAssignments(UUID officerId) {
+        return jdbc.sql("""
+                SELECT id, alert_id, camera_id, zone_id, max_priority, status, responsible_officer_id
+                FROM incidents WHERE responsible_officer_id = :officerId AND status IN ('OPEN', 'IN_PROGRESS')
+                ORDER BY id FOR UPDATE
+                """).param("officerId", officerId).query(INCIDENT).list();
     }
 
     @Override
