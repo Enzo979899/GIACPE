@@ -6,6 +6,10 @@ import dev.enzo.giacpe.alert.application.port.IncidentAssignmentRepository;
 import dev.enzo.giacpe.alert.application.port.ResolutionRequestRepository;
 import dev.enzo.giacpe.alert.domain.model.Incident;
 import dev.enzo.giacpe.shared.application.ApplicationException;
+import dev.enzo.giacpe.notification.application.NotificationEvent;
+import dev.enzo.giacpe.notification.application.NotificationEvent.Reference;
+import dev.enzo.giacpe.notification.application.NotificationEvent.Type;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -23,13 +27,16 @@ public class IncidentAssignmentService {
     private final ActiveCentralOperatorLookup operators;
     private final FieldOfficerLookup officers;
     private final ResolutionRequestRepository requests;
+    private final ApplicationEventPublisher publisher;
 
     public IncidentAssignmentService(IncidentAssignmentRepository incidents, ActiveCentralOperatorLookup operators,
-                                     FieldOfficerLookup officers, ResolutionRequestRepository requests) {
+                                     FieldOfficerLookup officers, ResolutionRequestRepository requests,
+                                     ApplicationEventPublisher publisher) {
         this.incidents = incidents;
         this.operators = operators;
         this.officers = officers;
         this.requests = requests;
+        this.publisher = publisher;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -44,7 +51,9 @@ public class IncidentAssignmentService {
         if (!eligible) {
             throw new ApplicationException(CONFLICT, "An active field officer is required");
         }
-        return incidents.recordAssignment(incident, officerId, actorId);
+        Incident assigned = incidents.recordAssignment(incident, officerId, actorId);
+        notifyOfficer(Type.INCIDENT_OFFICER_ASSIGNED, "You were assigned as the responsible officer", incident, officerId);
+        return assigned;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -60,7 +69,11 @@ public class IncidentAssignmentService {
             throw new ApplicationException(CONFLICT, "An active field officer is required");
         }
         requests.cancelPending(incidentId, actorId, "Responsible officer reassigned");
-        return incidents.recordAssignment(incident, officerId, actorId);
+        Incident assigned = incidents.recordAssignment(incident, officerId, actorId);
+        notifyOfficer(Type.INCIDENT_OFFICER_REASSIGNED, "You are no longer the responsible officer",
+                incident, incident.responsibleOfficerId());
+        notifyOfficer(Type.INCIDENT_OFFICER_REASSIGNED, "You are now the responsible officer", incident, officerId);
+        return assigned;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -69,7 +82,14 @@ public class IncidentAssignmentService {
         Incident incident = lockIncident(incidentId);
         requireActiveAssignment(incident);
         requests.cancelPending(incidentId, actorId, "Responsible officer removed");
-        return incidents.recordAssignment(incident, null, actorId);
+        Incident unassigned = incidents.recordAssignment(incident, null, actorId);
+        notifyOfficer(Type.INCIDENT_OFFICER_REMOVED, "You were removed as the responsible officer",
+                incident, incident.responsibleOfficerId());
+        return unassigned;
+    }
+
+    private void notifyOfficer(Type type, String description, Incident incident, UUID officerId) {
+        publisher.publishEvent(NotificationEvent.individual(type, description, Reference.INCIDENT, incident.id(), officerId));
     }
 
     private UUID currentOperator() {
