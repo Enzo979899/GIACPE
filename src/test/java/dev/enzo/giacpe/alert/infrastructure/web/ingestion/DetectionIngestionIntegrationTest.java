@@ -167,8 +167,16 @@ class DetectionIngestionIntegrationTest {
         assertEquals("MEDIUM", incidentPriority(incident));
 
         String high = body(UUID.randomUUID(), "ACTUALIZACION", 3, CAMERA, zone).replace("HIGH", "LOW")
-                .replace(DETECTED_AT, "2026-12-10T09:30:13Z");
+                .replace(DETECTED_AT, "2026-12-10T09:30:13Z")
+                .replace("\"detectedAt\"", "\"recovered\":true,\"detectedAt\"");
         send(high, TOKEN).andExpect(status().isCreated());
+        send(high, TOKEN).andExpect(status().isOk());
+        assertEquals(List.of(false, false, true), jdbc.sql("""
+                SELECT recovered FROM detection_events WHERE situation_id = :situation ORDER BY sequence
+                """).param("situation", situation).query(Boolean.class).list());
+        assertEquals("MEDIUM", jdbc.sql("""
+                SELECT previous_max_priority FROM detection_events WHERE situation_id = :situation AND sequence = 3
+                """).param("situation", situation).query(String.class).single());
         send(body(UUID.randomUUID(), "ACTUALIZACION", 4, CAMERA, zone).replace("SMOKE", "MOTION"), TOKEN)
                 .andExpect(status().isCreated());
         send(end(5), TOKEN).andExpect(status().isCreated());
