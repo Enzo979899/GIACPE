@@ -89,7 +89,7 @@ public class DetectionIngestionService {
         var priority = DetectionPriority.forType(event.detectionType());
         Alert alert = new Alert(UUID.randomUUID(), event.cameraId(), event.zoneId(), event.detectedAt(),
                 event.detectionType(), priority, Alert.Status.PENDING, false);
-        AcceptedEvent accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority);
+        AcceptedEvent accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority, null);
         events.insertStart(accepted, alert, new Alert.HistoryEntry(receivedAt, "Detection tracking started"));
         publisher.publishEvent(NotificationEvent.central(Type.ALERT_CREATED,
                 "New alert: " + event.detectionType() + " (" + priority + ")", receivedAt, Reference.ALERT, alert.id()));
@@ -102,7 +102,7 @@ public class DetectionIngestionService {
         }
 
         if (event.kind() == FIN_SEGUIMIENTO) {
-            var accepted = new AcceptedEvent(event, latest.alertId(), receivedAt, null);
+            var accepted = new AcceptedEvent(event, latest.alertId(), receivedAt, null, null);
             events.append(accepted, new Alert.HistoryEntry(receivedAt, "Detection tracking ended: " + event.endReason()));
             return new Receipt(accepted, false);
         }
@@ -110,7 +110,9 @@ public class DetectionIngestionService {
         Alert alert = alerts.lock(latest.alertId()).orElseThrow();
         var priority = DetectionPriority.forType(event.detectionType());
         String description = "Detection updated: " + event.detectionType();
+        Alert.Priority previousMaxPriority = null;
         if (priority.compareTo(alert.maxPriority()) > 0) {
+            previousMaxPriority = alert.maxPriority();
             var incident = events.raisePriority(alert.id(), priority);
             boolean historical = alert.status() == Alert.Status.DISCARDED
                     || incident.filter(value -> !value.isActive()).isPresent();
@@ -123,7 +125,7 @@ public class DetectionIngestionService {
                     incident.isPresent() ? incident.get().id() : alert.id()));
         }
 
-        var accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority);
+        var accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority, previousMaxPriority);
         events.append(accepted, new Alert.HistoryEntry(receivedAt, description));
         return new Receipt(accepted, false);
     }
