@@ -74,7 +74,8 @@ public class SecurityConfig {
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
                         .requestMatchers(HttpMethod.POST, "/api/zones", "/api/cameras")
                         .hasRole("GLOBAL_ADMIN")
-                        .requestMatchers(HttpMethod.PUT, "/api/zones/*", "/api/zones/*/deactivation", "/api/cameras/*")
+                        .requestMatchers(HttpMethod.PUT, "/api/zones/*", "/api/zones/*/deactivation",
+                                "/api/cameras/*", "/api/cameras/*/video-source")
                         .hasRole("GLOBAL_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/floors", "/api/floors/*", "/api/floor-plans",
                                 "/api/floor-plans/*", "/api/floor-plans/*/image")
