@@ -156,6 +156,48 @@ class CameraControllerIntegrationTest {
     }
 
     @Test
+    void configuresAndClearsVideoSourceWithoutChangingCameraIdentity() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        MockHttpSession manager = login(UserRole.MANAGER);
+        UUID id = createCamera(admin, "video-camera", "INACTIVE", null);
+        String video = "recordings/test.mp4";
+        String request = """
+                {"videoReference":"  %s  "}
+                """.formatted(video);
+
+        configureVideoSource(manager, id, request).andExpect(status().isForbidden());
+        configureVideoSource(admin, UUID.randomUUID(), request).andExpect(status().isNotFound());
+        configureVideoSource(admin, id, "{}").andExpect(status().isBadRequest());
+        configureVideoSource(admin, id, """
+                {"videoReference":" "}
+                """).andExpect(status().isBadRequest());
+        configureVideoSource(admin, id, request).andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id.toString()))
+                .andExpect(jsonPath("$.videoReference").value(video));
+        configureVideoSource(admin, id, request).andExpect(status().isOk());
+
+        updateCamera(admin, id, "renamed-video-camera", "INACTIVE", null);
+        mockMvc.perform(get(CAMERAS + "/{id}", id).session(manager))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.videoReference").value(video));
+        configureVideoSource(admin, id, """
+                {"videoReference":null}
+                """).andExpect(status().isOk()).andExpect(jsonPath("$.videoReference").isEmpty());
+
+        assertEquals(List.of(video, video), jdbc.sql("""
+                SELECT coalesce(details->>'videoReference', details->>'previousVideoReference')
+                FROM audit_events WHERE subject_camera_id = :id AND event_type = 'CAMERA_UPDATED'
+                    AND details->>'videoReference' IS DISTINCT FROM details->>'previousVideoReference'
+                """).param("id", id).query(String.class).list());
+    }
+
+    private ResultActions configureVideoSource(MockHttpSession session, UUID cameraId, String request)
+            throws Exception {
+        return mockMvc.perform(put(CAMERAS + "/{id}/video-source", cameraId).session(session).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(request));
+    }
+
+    @Test
     void shouldRestrictCameraAdministrationToGlobalAdministrators() throws Exception {
         MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
         MockHttpSession manager = login(UserRole.MANAGER);

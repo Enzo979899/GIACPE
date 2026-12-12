@@ -111,6 +111,44 @@ class DetectionIngestionIntegrationTest {
     }
 
     @Test
+    void simulatedVideoProducerUsesTheSameContractForTwoSituationsOfTheSameType() throws Exception {
+        MockHttpSession admin = login(recipient("GLOBAL_ADMIN", true));
+        mvc.perform(put("/api/cameras/{id}/video-source", CAMERA).session(admin).with(csrf())
+                        .contentType(APPLICATION_JSON).content("""
+                                {"videoReference":"recordings/smoke.mp4"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(CAMERA.toString()))
+                .andExpect(jsonPath("$.zoneId").value(zone.toString()))
+                .andExpect(jsonPath("$.videoReference").value("recordings/smoke.mp4"));
+
+        send(body(event, "INICIO", 1, CAMERA, zone), TOKEN).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.detectedAt").value(DETECTED_AT))
+                .andExpect(jsonPath("$.receivedAt").isString());
+        UUID firstAlert = alertId();
+        UUID secondSituation = UUID.randomUUID();
+        UUID secondStart = UUID.randomUUID();
+        send(body(secondStart, "INICIO", 1, CAMERA, zone).replace(situation.toString(), secondSituation.toString()),
+                TOKEN).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.situationId").value(secondSituation.toString()))
+                .andExpect(jsonPath("$.alertId").value(org.hamcrest.Matchers.not(firstAlert.toString())));
+
+        for (long sequence : List.of(2L, 3L)) {
+            send(body(UUID.randomUUID(), "ACTUALIZACION", sequence, CAMERA, zone), TOKEN)
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.alertId").value(firstAlert.toString()))
+                    .andExpect(jsonPath("$.sequence").value(sequence));
+        }
+        send(end(2).replace(situation.toString(), secondSituation.toString()), TOKEN)
+                .andExpect(status().isCreated());
+        String finish = end(4);
+        send(finish, TOKEN).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.alertId").value(firstAlert.toString()));
+        send(finish, TOKEN).andExpect(status().isOk());
+        assertCounts(2, 6, 6);
+    }
+
+    @Test
     void createsPendingAlertAndReturnsOriginalReceiptOnReplayAfterCameraDeactivation() throws Exception {
         String start = body(event, "INICIO", 1, CAMERA, zone);
         String original = send(start, TOKEN)
