@@ -50,7 +50,7 @@ public class CameraService {
 
     public Camera create(String technicalReference, CameraStatus status, UUID zoneId) {
         UUID actorId = administrator.currentId();
-        Camera camera = new Camera(UUID.randomUUID(), technicalReference.strip(), status, zoneId);
+        Camera camera = new Camera(UUID.randomUUID(), technicalReference.strip(), status, zoneId, null);
         validateZone(camera);
         try {
             cameras.insert(camera);
@@ -64,7 +64,18 @@ public class CameraService {
     public Optional<Camera> update(UUID id, String technicalReference, CameraStatus status, UUID zoneId) {
         UUID actorId = administrator.currentId();
         return cameras.findByIdForUpdate(id).map(before -> saveChange(
-                actorId, before, new Camera(id, technicalReference.strip(), status, zoneId)));
+                actorId, before, new Camera(id, technicalReference.strip(), status, zoneId, before.videoReference())));
+    }
+
+    public Optional<Camera> configureVideoSource(UUID id, String videoReference) {
+        UUID actorId = administrator.currentId();
+        String reference = videoReference == null ? null : videoReference.strip();
+        if (reference != null && (reference.isEmpty() || reference.length() > 255 || reference.indexOf(0) >= 0)) {
+            throw new ApplicationException(Kind.INVALID_INPUT, "Invalid prerecorded video reference");
+        }
+
+        return cameras.findByIdForUpdate(id).map(before -> saveChange(actorId, before,
+                new Camera(id, before.technicalReference(), before.status(), before.zoneId(), reference)));
     }
 
     private Camera saveChange(UUID actorId, Camera before, Camera after) {
