@@ -76,12 +76,8 @@ class PostgresDetectionCommunicationRepository implements DetectionCommunication
         }
         return jdbc.sql("""
                 INSERT INTO interrupted_detection_tracking (situation_id, alert_id, outage_id)
-                SELECT situation_id, alert_id, :outage FROM (
-                    SELECT DISTINCT ON (situation_id) situation_id, alert_id, kind
-                    FROM detection_events WHERE camera_id = :camera
-                    ORDER BY situation_id, sequence DESC
-                ) latest
-                WHERE kind <> 'FIN_SEGUIMIENTO'
+                SELECT situation_id, alert_id, :outage
+                FROM active_detection_tracking WHERE camera_id = :camera
                 ON CONFLICT (situation_id) DO NOTHING
                 RETURNING situation_id, alert_id
                 """).param("camera", outage.cameraId()).param("outage", outage.id())
