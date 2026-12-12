@@ -1,8 +1,10 @@
 package dev.enzo.giacpe.facility.infrastructure.web;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import dev.enzo.giacpe.facility.application.CameraService;
 import dev.enzo.giacpe.facility.domain.model.Camera;
 import dev.enzo.giacpe.facility.domain.model.CameraStatus;
+import dev.enzo.giacpe.shared.application.ApplicationException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -15,6 +17,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
 
 import java.net.URI;
 import java.util.List;
@@ -52,9 +55,29 @@ public class CameraController {
                 .map(CameraResponse::from));
     }
 
-    public record CameraResponse(UUID id, String technicalReference, CameraStatus status, UUID zoneId) {
+    @PutMapping("/{id}/video-source")
+    public ResponseEntity<CameraResponse> configureVideoSource(@PathVariable UUID id,
+                                                               @RequestBody VideoSourceRequest request) {
+        return ResponseEntity.of(cameras.configureVideoSource(id, request.referenceText()).map(CameraResponse::from));
+    }
+
+    public record VideoSourceRequest(@JsonProperty(required = true) JsonNode videoReference) {
+        private String referenceText() {
+            if (videoReference == null || videoReference.isNull()) {
+                return null;
+            }
+            if (!videoReference.isTextual()) {
+                throw new ApplicationException(ApplicationException.Kind.INVALID_INPUT, "Video reference must be text");
+            }
+            return videoReference.asText();
+        }
+    }
+
+    public record CameraResponse(UUID id, String technicalReference, CameraStatus status, UUID zoneId,
+                                 String videoReference) {
         private static CameraResponse from(Camera camera) {
-            return new CameraResponse(camera.id(), camera.technicalReference(), camera.status(), camera.zoneId());
+            return new CameraResponse(camera.id(), camera.technicalReference(), camera.status(), camera.zoneId(),
+                    camera.videoReference());
         }
     }
 
