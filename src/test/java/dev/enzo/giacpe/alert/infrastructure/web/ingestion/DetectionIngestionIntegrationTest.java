@@ -39,6 +39,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.http.HttpHeaders.AUTHORIZATION;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
@@ -369,12 +370,31 @@ class DetectionIngestionIntegrationTest {
         assertEquals(List.of("PERDIDA_DE_COMUNICACION:ALERT:" + oldAlert), interruptions(manager));
         assertCounts(1, 3, 3);
 
-        String newStart = body(UUID.randomUUID(), "INICIO", 1, CAMERA, zone)
-                .replace(situation.toString(), UUID.randomUUID().toString());
+        UUID newSituation = UUID.randomUUID();
+        UUID newStartEvent = UUID.randomUUID();
+        String newStart = body(newStartEvent, "INICIO", 1, CAMERA, zone)
+                .replace(situation.toString(), newSituation.toString());
         send(newStart, TOKEN).andExpect(status().isConflict());
-        send(newStart.replace(DETECTED_AT, Instant.now().truncatedTo(ChronoUnit.MICROS).toString()), TOKEN)
-                .andExpect(status().isCreated()).andExpect(jsonPath("$.alertId").isNotEmpty());
-        assertCounts(2, 4, 4);
+        String newDetectedAt = Instant.now().truncatedTo(ChronoUnit.MICROS).toString();
+        send(newStart.replace(DETECTED_AT, newDetectedAt), TOKEN).andExpect(status().isCreated());
+        UUID newAlert = jdbc.sql("SELECT alert_id FROM detection_events WHERE event_id = :event")
+                .param("event", newStartEvent).query(UUID.class).single();
+        assertNotEquals(oldAlert, newAlert);
+
+        UUID newUpdateEvent = UUID.randomUUID();
+        String newUpdate = body(newUpdateEvent, "ACTUALIZACION", 2, CAMERA, zone)
+                .replace(situation.toString(), newSituation.toString())
+                .replace(DETECTED_AT, newDetectedAt);
+        send(newUpdate, TOKEN).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.alertId").value(newAlert.toString()))
+                .andExpect(jsonPath("$.situationId").value(newSituation.toString()))
+                .andExpect(jsonPath("$.sequence").value(2));
+
+        assertTrue(history.findByAlert(newAlert).entries().stream()
+                .anyMatch(entry -> newUpdateEvent.equals(entry.eventId()) && entry.type().equals("ACTUALIZACION")));
+        assertFalse(history.findByAlert(oldAlert).entries().stream()
+                .anyMatch(entry -> newUpdateEvent.equals(entry.eventId())));
+        assertCounts(2, 5, 5);
     }
 
     private List<String> interruptions(UUID recipient) {
