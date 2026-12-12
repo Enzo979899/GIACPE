@@ -32,16 +32,19 @@ public class ResolutionRequestService {
     private final FieldOfficerLookup officers;
     private final ActiveCentralOperatorLookup operators;
     private final ApplicationEventPublisher publisher;
+    private final DetectionTrackingService tracking;
 
     public ResolutionRequestService(IncidentResolutionRepository incidents, ResolutionRequestRepository requests,
                                     ActiveGlobalAdministratorLookup administrators, FieldOfficerLookup officers,
-                                    ActiveCentralOperatorLookup operators, ApplicationEventPublisher publisher) {
+                                    ActiveCentralOperatorLookup operators, ApplicationEventPublisher publisher,
+                                    DetectionTrackingService tracking) {
         this.incidents = incidents;
         this.requests = requests;
         this.administrators = administrators;
         this.officers = officers;
         this.operators = operators;
         this.publisher = publisher;
+        this.tracking = tracking;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -86,6 +89,7 @@ public class ResolutionRequestService {
             throw new ApplicationException(CONFLICT, "Resolution request must be pending for this incident");
         }
         incidents.recordResolution(incident, actorId, requestId, null);
+        tracking.requestEndAfterResolution(incident.id(), incident.alertId());
     }
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
@@ -105,6 +109,7 @@ public class ResolutionRequestService {
         String justification = reason.strip();
         requests.cancelPending(incidentId, actorId, justification);
         incidents.recordResolution(incident, actorId, null, justification);
+        tracking.requestEndAfterResolution(incident.id(), incident.alertId());
     }
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
