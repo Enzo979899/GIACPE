@@ -23,6 +23,7 @@ class DetectionIngestionSecurity {
         return http
                 .securityMatcher(new OrRequestMatcher(
                         paths.matcher(HttpMethod.POST, DetectionIngestionController.PATH),
+                        paths.matcher(HttpMethod.GET, DetectionTrackingController.END_REQUESTS_PATH),
                         paths.matcher(HttpMethod.POST, DetectionCommunicationController.HEARTBEAT_PATH),
                         paths.matcher(HttpMethod.POST, DetectionCommunicationController.FAILURE_PATH)))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))

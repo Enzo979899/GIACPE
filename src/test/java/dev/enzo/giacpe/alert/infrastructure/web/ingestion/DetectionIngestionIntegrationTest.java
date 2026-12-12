@@ -13,6 +13,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -43,7 +45,8 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.http.HttpHeaders.AUTHORIZATION;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {"giacpe.detection-communication.timeout=5m",
@@ -61,6 +64,7 @@ class DetectionIngestionIntegrationTest {
 
     @Autowired private MockMvc mvc;
     @Autowired private JdbcClient jdbc;
+    @Autowired private PasswordEncoder passwords;
     @Autowired private DetectionCommunication communication;
     @Autowired private CaseHistoryQuery history;
     @Autowired private PlatformTransactionManager transactions;
@@ -89,7 +93,10 @@ class DetectionIngestionIntegrationTest {
 
     @AfterEach
     void cleanUp() {
+        jdbc.sql("DELETE FROM resolution_requests WHERE incident_id IN (SELECT id FROM incidents WHERE camera_id = :camera)")
+                .param("camera", CAMERA).update();
         for (UUID recipient : recipients) {
+            jdbc.sql("DELETE FROM audit_events WHERE actor_user_id = :id").param("id", recipient).update();
             jdbc.sql("DELETE FROM users WHERE id = :id").param("id", recipient).update();
         }
         jdbc.sql("DELETE FROM alert_history WHERE alert_id IN (SELECT id FROM alerts WHERE camera_id = :camera)")
@@ -137,6 +144,102 @@ class DetectionIngestionIntegrationTest {
             return row.getObject("alert_id", UUID.class);
         }).single();
         assertCounts(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void deactivationOnlyBlocksWhileTrackingIsActive(boolean interrupted) throws Exception {
+        UUID admin = recipient("GLOBAL_ADMIN", true);
+        MockHttpSession session = login(admin);
+        String start = body(event, "INICIO", 1, CAMERA, zone);
+        send(start, TOKEN).andExpect(status().isCreated());
+        UUID incident = openIncident();
+
+        UUID pendingSituation = UUID.randomUUID();
+        send(body(UUID.randomUUID(), "INICIO", 1, CAMERA, zone)
+                .replace(situation.toString(), pendingSituation.toString()), TOKEN).andExpect(status().isCreated());
+        send(end(2).replace(situation.toString(), pendingSituation.toString()), TOKEN).andExpect(status().isCreated());
+
+        deactivate(session).andExpect(status().isConflict())
+                .andExpect(status().reason("The camera has active detection tracking"));
+        assertEquals(0L, cameraDeactivationAudits());
+
+        if (interrupted) {
+            interruptTracking();
+        } else {
+            send(end(2), TOKEN).andExpect(status().isCreated());
+        }
+        deactivate(session).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("INACTIVE"));
+        assertEquals(1L, cameraDeactivationAudits());
+        send(start, TOKEN).andExpect(status().isOk());
+        send(body(UUID.randomUUID(), "INICIO", 1, CAMERA, zone)
+                .replace(situation.toString(), UUID.randomUUID().toString()), TOKEN)
+                .andExpect(status().is(interrupted ? 409 : 403));
+
+        assertEquals("IN_PROGRESS", incidentStatus(incident));
+        assertEquals("CONFIRMED", alertField("status"));
+        long events = interrupted ? 3 : 4;
+        assertCounts(2, events, events);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void humanClosureRequestsTechnicalEndUntilProducerConfirms(boolean exceptional) throws Exception {
+        UUID admin = recipient("GLOBAL_ADMIN", true);
+        MockHttpSession session = login(admin);
+        send(body(event, "INICIO", 1, CAMERA, zone), TOKEN).andExpect(status().isCreated());
+        UUID incident = openIncident();
+
+        pendingEndRequests(TOKEN).andExpect(content().json("[]"));
+        if (exceptional) {
+            closeExceptionally(incident, session);
+        } else {
+            UUID request = UUID.randomUUID();
+            jdbc.sql("""
+                    INSERT INTO resolution_requests (id, incident_id, author_id, description, reason, submitted_at, status)
+                    VALUES (:id, :incident, :actor, 'Intervention completed', 'Resolved', now(), 'PENDING')
+                    """).param("id", request).param("incident", incident).param("actor", admin).update();
+            mvc.perform(post("/api/incidents/{id}/resolution-requests/{request}/approval", incident, request)
+                    .session(session).with(csrf())).andExpect(status().isNoContent());
+        }
+
+        assertEquals("RESOLVED", incidentStatus(incident));
+        assertCounts(1);
+        assertEquals(1L, endRequestCount(incident));
+        deactivate(session).andExpect(status().isConflict());
+        mvc.perform(get(DetectionTrackingController.END_REQUESTS_PATH)).andExpect(status().isUnauthorized());
+        pendingEndRequests(OTHER_TOKEN).andExpect(content().json("[]"));
+        String command = "[{\"situationId\":\"%s\"}]".formatted(situation);
+        pendingEndRequests(TOKEN).andExpect(content().json(command));
+        pendingEndRequests(TOKEN).andExpect(content().json(command));
+
+        String end = end(2);
+        send(end, TOKEN).andExpect(status().isCreated());
+        send(end, TOKEN).andExpect(status().isOk());
+        pendingEndRequests(TOKEN).andExpect(content().json("[]"));
+        deactivate(session).andExpect(status().isOk());
+        assertCounts(1, 2, 2);
+        assertEquals("RESOLVED", incidentStatus(incident));
+        assertEquals("CONFIRMED", alertField("status"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void exceptionalClosureSkipsTrackingThatIsAlreadyTerminal(boolean interrupted) throws Exception {
+        MockHttpSession session = login(recipient("GLOBAL_ADMIN", true));
+        send(body(event, "INICIO", 1, CAMERA, zone), TOKEN).andExpect(status().isCreated());
+        UUID incident = openIncident();
+        if (interrupted) {
+            interruptTracking();
+        } else {
+            send(end(2), TOKEN).andExpect(status().isCreated());
+        }
+
+        closeExceptionally(incident, session);
+        assertEquals(0L, endRequestCount(incident));
+        pendingEndRequests(TOKEN).andExpect(content().json("[]"));
+        assertEquals("RESOLVED", incidentStatus(incident));
+        assertEquals("CONFIRMED", alertField("status"));
     }
 
     @Test
@@ -542,6 +645,53 @@ class DetectionIngestionIntegrationTest {
     }
 
     private record ConcurrentResponses(MvcResult first, MvcResult second) {}
+
+    private MockHttpSession login(UUID admin) throws Exception {
+        String password = "Detection-test-pass1!";
+        jdbc.sql("UPDATE users SET password_hash = :hash WHERE id = :id")
+                .param("hash", passwords.encode(password)).param("id", admin).update();
+        return (MockHttpSession) mvc.perform(post("/api/auth/login").with(csrf()).contentType(APPLICATION_JSON)
+                        .content("{\"email\":\"%s@example.com\",\"password\":\"%s\"}".formatted(admin, password)))
+                .andExpect(status().isOk()).andReturn().getRequest().getSession(false);
+    }
+
+    private ResultActions deactivate(MockHttpSession session) throws Exception {
+        return mvc.perform(put("/api/cameras/{id}", CAMERA).session(session).with(csrf()).contentType(APPLICATION_JSON)
+                .content("""
+                        {"technicalReference":"detection-test-camera","status":"INACTIVE","zoneId":"%s"}
+                        """.formatted(zone)));
+    }
+
+    private void closeExceptionally(UUID incident, MockHttpSession session) throws Exception {
+        mvc.perform(post("/api/incidents/{id}/exceptional-closure", incident)
+                .session(session).with(csrf()).contentType(APPLICATION_JSON)
+                .content("{\"reason\":\"Intervention completed\"}")).andExpect(status().isNoContent());
+    }
+
+    private void interruptTracking() throws Exception {
+        reportFailure("{\"failureId\":\"%s\"}".formatted(UUID.randomUUID())).andExpect(status().isNoContent());
+    }
+
+    private ResultActions pendingEndRequests(String token) throws Exception {
+        return mvc.perform(get(DetectionTrackingController.END_REQUESTS_PATH).header(AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk());
+    }
+
+    private long endRequestCount(UUID incident) {
+        return jdbc.sql("SELECT count(*) FROM detection_tracking_end_requests WHERE incident_id = :incident")
+                .param("incident", incident).query(Long.class).single();
+    }
+
+    private long cameraDeactivationAudits() {
+        return jdbc.sql("""
+                SELECT count(*) FROM audit_events WHERE subject_camera_id = :camera AND event_type = 'CAMERA_DEACTIVATED'
+                """).param("camera", CAMERA).query(Long.class).single();
+    }
+
+    private String incidentStatus(UUID incident) {
+        return jdbc.sql("SELECT status FROM incidents WHERE id = :id")
+                .param("id", incident).query(String.class).single();
+    }
 
     private ResultActions send(String body, String token) throws Exception {
         return mvc.perform(post(DetectionIngestionController.PATH).contentType(APPLICATION_JSON)
