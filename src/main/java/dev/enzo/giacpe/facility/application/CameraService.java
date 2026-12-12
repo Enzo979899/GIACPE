@@ -1,5 +1,6 @@
 package dev.enzo.giacpe.facility.application;
 
+import dev.enzo.giacpe.facility.application.port.ActiveCameraTracking;
 import dev.enzo.giacpe.facility.application.port.CameraRepository;
 import dev.enzo.giacpe.facility.application.port.CameraRepository.DuplicateTechnicalReferenceException;
 import dev.enzo.giacpe.facility.application.port.ZoneRepository;
@@ -25,11 +26,14 @@ public class CameraService {
     private final CameraRepository cameras;
     private final ZoneRepository zones;
     private final FacilityAdministrator administrator;
+    private final ActiveCameraTracking tracking;
 
-    public CameraService(CameraRepository cameras, ZoneRepository zones, FacilityAdministrator administrator) {
+    public CameraService(CameraRepository cameras, ZoneRepository zones, FacilityAdministrator administrator,
+                         ActiveCameraTracking tracking) {
         this.cameras = cameras;
         this.zones = zones;
         this.administrator = administrator;
+        this.tracking = tracking;
     }
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
@@ -66,6 +70,11 @@ public class CameraService {
     private Camera saveChange(UUID actorId, Camera before, Camera after) {
         if (before.equals(after)) {
             return before;
+        }
+
+        if (before.status() == CameraStatus.ACTIVE && after.status() == CameraStatus.INACTIVE
+                && tracking.existsForCamera(before.id())) {
+            throw new ApplicationException(Kind.CONFLICT, "The camera has active detection tracking");
         }
 
         validateZone(after);
