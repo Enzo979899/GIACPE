@@ -1,6 +1,6 @@
 package dev.enzo.giacpe.alert.infrastructure.web.ingestion;
 
-import dev.enzo.giacpe.alert.application.DetectionIngestionService;
+import dev.enzo.giacpe.alert.application.port.DetectionIngestion;
 import dev.enzo.giacpe.alert.domain.model.Alert;
 import dev.enzo.giacpe.alert.domain.model.DetectionEvent;
 import dev.enzo.giacpe.shared.application.ApplicationException;
@@ -32,10 +32,10 @@ class DetectionIngestionController {
     private static final Pattern DETECTION_TIMESTAMP = Pattern.compile(
             "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-5][0-9](?:\\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})");
 
-    private final DetectionIngestionService ingestion;
+    private final DetectionIngestion ingestion;
     private final DetectionCredentials credentials;
 
-    DetectionIngestionController(DetectionIngestionService ingestion, DetectionCredentials credentials) {
+    DetectionIngestionController(DetectionIngestion ingestion, DetectionCredentials credentials) {
         this.ingestion = ingestion;
         this.credentials = credentials;
     }
@@ -56,8 +56,8 @@ class DetectionIngestionController {
                         accepted.alertId(), event.detectedAt(), accepted.receivedAt()));
     }
 
-    @ExceptionHandler(DetectionIngestionService.UnexpectedSequence.class)
-    ProblemDetail unexpectedSequence(DetectionIngestionService.UnexpectedSequence exception) {
+    @ExceptionHandler(DetectionIngestion.UnexpectedSequence.class)
+    ProblemDetail unexpectedSequence(DetectionIngestion.UnexpectedSequence exception) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
                 "The event sequence does not match the next sequence for this situation");
         problem.setProperty("expectedSequence", exception.expectedSequence());

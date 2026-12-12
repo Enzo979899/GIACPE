@@ -1,6 +1,8 @@
 package dev.enzo.giacpe.alert.infrastructure.web.ingestion;
 
 import dev.enzo.giacpe.TestcontainersConfiguration;
+import dev.enzo.giacpe.alert.application.port.DetectionCommunication;
+import dev.enzo.giacpe.alert.application.port.CaseHistoryQuery;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,7 +25,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -35,13 +39,15 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.http.HttpHeaders.AUTHORIZATION;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest
+@SpringBootTest(properties = {"giacpe.detection-communication.timeout=5m",
+        "giacpe.detection-communication.check-interval=1h"})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration.class)
@@ -55,6 +61,8 @@ class DetectionIngestionIntegrationTest {
 
     @Autowired private MockMvc mvc;
     @Autowired private JdbcClient jdbc;
+    @Autowired private DetectionCommunication communication;
+    @Autowired private CaseHistoryQuery history;
     @Autowired private PlatformTransactionManager transactions;
 
     private final UUID zone = UUID.randomUUID();
@@ -167,11 +175,10 @@ class DetectionIngestionIntegrationTest {
         assertEquals("MEDIUM", incidentPriority(incident));
 
         String high = body(UUID.randomUUID(), "ACTUALIZACION", 3, CAMERA, zone).replace("HIGH", "LOW")
-                .replace(DETECTED_AT, "2026-12-10T09:30:13Z")
-                .replace("\"detectedAt\"", "\"recovered\":true,\"detectedAt\"");
+                .replace(DETECTED_AT, "2026-12-10T09:30:13Z");
         send(high, TOKEN).andExpect(status().isCreated());
         send(high, TOKEN).andExpect(status().isOk());
-        assertEquals(List.of(false, false, true), jdbc.sql("""
+        assertEquals(List.of(false, false, false), jdbc.sql("""
                 SELECT recovered FROM detection_events WHERE situation_id = :situation ORDER BY sequence
                 """).param("situation", situation).query(Boolean.class).list());
         assertEquals("MEDIUM", jdbc.sql("""
@@ -237,6 +244,175 @@ class DetectionIngestionIntegrationTest {
         } else {
             assertEquals("DISCARDED", alertField("status"));
         }
+    }
+
+    @Test
+    void heartbeatTimeoutRecordsIncompleteTrackingAndOnlyNotifiesCentralAndGlobalAdmin() throws Exception {
+        UUID manager = recipient("MANAGER", true);
+        UUID admin = recipient("GLOBAL_ADMIN", true);
+        UUID officer = recipient("FIELD_OFFICER", true);
+        mvc.perform(post(DetectionCommunicationController.HEARTBEAT_PATH))
+                .andExpect(status().isUnauthorized());
+        heartbeat().andExpect(status().isNoContent());
+        send(body(event, "INICIO", 1, CAMERA, zone).replace("SMOKE", "MOTION"), TOKEN)
+                .andExpect(status().isCreated());
+        UUID incident = openIncident();
+        UUID normallyEnded = UUID.randomUUID();
+        send(body(UUID.randomUUID(), "INICIO", 1, CAMERA, zone)
+                .replace(situation.toString(), normallyEnded.toString()), TOKEN).andExpect(status().isCreated());
+        send(end(2).replace(situation.toString(), normallyEnded.toString()), TOKEN).andExpect(status().isCreated());
+        communication.expire(CAMERA);
+        assertTrue(history.findByAlert(alertId()).entries().stream()
+                .noneMatch(entry -> entry.type().equals("PERDIDA_DE_COMUNICACION")));
+
+        var cutoff = OffsetDateTime.now().minusSeconds(1).truncatedTo(ChronoUnit.MICROS);
+        jdbc.sql("UPDATE detection_communication SET deadline = :deadline WHERE camera_id = :camera")
+                .param("deadline", cutoff).param("camera", CAMERA).update();
+        assertTrue(communication.expiredCameras().contains(CAMERA));
+        communication.expire(CAMERA);
+        communication.expire(CAMERA);
+
+        var interruption = history.findByAlert(alertId()).entries().stream()
+                .filter(entry -> entry.type().equals("PERDIDA_DE_COMUNICACION")).findFirst().orElseThrow();
+        assertEquals(cutoff.toInstant(), interruption.occurredAt());
+        assertEquals(false, interruption.details().get("causeKnown"));
+        assertEquals(true, interruption.details().get("trackingIncomplete"));
+        assertEquals(situation.toString(), interruption.details().get("situationId"));
+        assertEquals("CONFIRMED", alertField("status"));
+        assertEquals("LOW", incidentPriority(incident));
+        assertEquals("IN_PROGRESS", jdbc.sql("SELECT status FROM incidents WHERE id = :id")
+                .param("id", incident).query(String.class).single());
+
+        String notice = "PERDIDA_DE_COMUNICACION:ALERT:" + alertId();
+        assertEquals(List.of(notice), interruptions(manager));
+        assertEquals(List.of(notice), interruptions(admin));
+        assertTrue(interruptions(officer).isEmpty());
+    }
+
+    @Test
+    void firstHeartbeatAfterDeadlineRecordsTheOutageEvenBeforeTheScheduledCheck() throws Exception {
+        send(body(event, "INICIO", 1, CAMERA, zone), TOKEN).andExpect(status().isCreated());
+        var cutoff = OffsetDateTime.now().minusSeconds(1).truncatedTo(ChronoUnit.MICROS);
+        jdbc.sql("UPDATE detection_communication SET deadline = :deadline WHERE camera_id = :camera")
+                .param("deadline", cutoff).param("camera", CAMERA).update();
+
+        send(end(2), TOKEN).andExpect(status().isConflict());
+        heartbeat().andExpect(status().isNoContent());
+        communication.expire(CAMERA);
+
+        assertEquals(List.of(cutoff.toInstant()), history.findByAlert(alertId()).entries().stream()
+                .filter(entry -> entry.type().equals("PERDIDA_DE_COMUNICACION"))
+                .map(entry -> entry.occurredAt()).toList());
+        send(end(2), TOKEN).andExpect(status().isConflict());
+        send(recovered(end(2)), TOKEN).andExpect(status().isCreated());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void restoresCommunicationAndRecoversOnlyValidHistoryWithoutReopening(boolean resolvedIncident) throws Exception {
+        UUID manager = recipient("MANAGER", true);
+        send(body(event, "INICIO", 1, CAMERA, zone).replace("SMOKE", "MOTION"), TOKEN)
+                .andExpect(status().isCreated());
+        UUID oldAlert = alertId();
+        UUID incident = resolvedIncident ? openIncident() : null;
+        if (resolvedIncident) {
+            jdbc.sql("UPDATE incidents SET status = 'RESOLVED' WHERE id = :id").param("id", incident).update();
+        } else {
+            jdbc.sql("UPDATE alerts SET status = 'DISCARDED' WHERE id = :id").param("id", oldAlert).update();
+        }
+
+        String live = body(UUID.randomUUID(), "ACTUALIZACION", 2, CAMERA, zone);
+        String recovered = recovered(live);
+        send(recovered, TOKEN).andExpect(status().isConflict());
+        String failure = """
+                {"failureId":"%s","cause":"Video source offline"}
+                """.formatted(UUID.randomUUID());
+        reportFailure(failure).andExpect(status().isNoContent());
+        reportFailure(failure).andExpect(status().isNoContent());
+        send(recovered, TOKEN).andExpect(status().isConflict());
+        heartbeat().andExpect(status().isNoContent());
+        reportFailure(failure).andExpect(status().isNoContent());
+
+        var outage = history.findByAlert(oldAlert).entries().stream()
+                .filter(entry -> entry.type().equals("PERDIDA_DE_COMUNICACION")).findFirst().orElseThrow();
+        assertEquals("Video source offline", outage.details().get("cause"));
+        assertEquals(true, outage.details().get("causeKnown"));
+        send(live, TOKEN).andExpect(status().isConflict());
+        send(recovered.replace(DETECTED_AT, "2026-12-10T09:30:11Z"), TOKEN).andExpect(status().isConflict());
+        send(recovered.replace(DETECTED_AT, outage.occurredAt().toString()), TOKEN).andExpect(status().isConflict());
+        send(recovered.replace(situation.toString(), UUID.randomUUID().toString()), TOKEN)
+                .andExpect(status().isConflict());
+        send(recovered(body(UUID.randomUUID(), "INICIO", 1, CAMERA, zone)
+                .replace(situation.toString(), UUID.randomUUID().toString())), TOKEN).andExpect(status().isConflict());
+        send(recovered(end(3)), TOKEN).andExpect(status().isConflict()).andExpect(jsonPath("$.expectedSequence").value(2));
+        String original = send(recovered, TOKEN).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.alertId").value(oldAlert.toString()))
+                .andReturn().getResponse().getContentAsString();
+        send(recovered, TOKEN).andExpect(status().isOk()).andExpect(content().json(original));
+        send(end(3), TOKEN).andExpect(status().isConflict());
+        send(recovered(end(3)), TOKEN).andExpect(status().isCreated());
+        send(recovered(end(4)), TOKEN).andExpect(status().isConflict());
+        assertEquals("HIGH", alertField("max_priority"));
+        if (resolvedIncident) {
+            assertEquals("HIGH", incidentPriority(incident));
+            assertEquals("RESOLVED", jdbc.sql("SELECT status FROM incidents WHERE id = :id")
+                    .param("id", incident).query(String.class).single());
+        } else {
+            assertEquals("DISCARDED", alertField("status"));
+        }
+        var update = history.findByAlert(oldAlert).entries().stream()
+                .filter(entry -> entry.type().equals("ACTUALIZACION")).findFirst().orElseThrow();
+        assertEquals(true, update.recovered());
+        assertEquals(Instant.parse(DETECTED_AT), update.detectedAt());
+        assertTrue(update.receivedAt().isAfter(outage.occurredAt()));
+        assertEquals("LOW", update.details().get("previousMaxPriority"));
+        assertEquals("HIGH", update.details().get("newMaxPriority"));
+        assertEquals(List.of("PERDIDA_DE_COMUNICACION:ALERT:" + oldAlert), interruptions(manager));
+        assertCounts(1, 3, 3);
+
+        UUID newSituation = UUID.randomUUID();
+        UUID newStartEvent = UUID.randomUUID();
+        String newStart = body(newStartEvent, "INICIO", 1, CAMERA, zone)
+                .replace(situation.toString(), newSituation.toString());
+        send(newStart, TOKEN).andExpect(status().isConflict());
+        String newDetectedAt = Instant.now().truncatedTo(ChronoUnit.MICROS).toString();
+        send(newStart.replace(DETECTED_AT, newDetectedAt), TOKEN).andExpect(status().isCreated());
+        UUID newAlert = jdbc.sql("SELECT alert_id FROM detection_events WHERE event_id = :event")
+                .param("event", newStartEvent).query(UUID.class).single();
+        assertNotEquals(oldAlert, newAlert);
+
+        UUID newUpdateEvent = UUID.randomUUID();
+        String newUpdate = body(newUpdateEvent, "ACTUALIZACION", 2, CAMERA, zone)
+                .replace(situation.toString(), newSituation.toString())
+                .replace(DETECTED_AT, newDetectedAt);
+        send(newUpdate, TOKEN).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.alertId").value(newAlert.toString()))
+                .andExpect(jsonPath("$.situationId").value(newSituation.toString()))
+                .andExpect(jsonPath("$.sequence").value(2));
+
+        assertTrue(history.findByAlert(newAlert).entries().stream()
+                .anyMatch(entry -> newUpdateEvent.equals(entry.eventId()) && entry.type().equals("ACTUALIZACION")));
+        assertFalse(history.findByAlert(oldAlert).entries().stream()
+                .anyMatch(entry -> newUpdateEvent.equals(entry.eventId())));
+        assertCounts(2, 5, 5);
+    }
+
+    private List<String> interruptions(UUID recipient) {
+        return notifications(recipient).stream().filter(value -> value.startsWith("PERDIDA_DE_COMUNICACION:")).toList();
+    }
+
+    private ResultActions heartbeat() throws Exception {
+        return mvc.perform(post(DetectionCommunicationController.HEARTBEAT_PATH)
+                .header(AUTHORIZATION, "Bearer " + TOKEN));
+    }
+
+    private ResultActions reportFailure(String body) throws Exception {
+        return mvc.perform(post(DetectionCommunicationController.FAILURE_PATH).contentType(APPLICATION_JSON)
+                .header(AUTHORIZATION, "Bearer " + TOKEN).content(body));
+    }
+
+    private String recovered(String body) {
+        return body.replace("\"detectedAt\"", "\"recovered\":true,\"detectedAt\"");
     }
 
     private UUID recipient(String role, boolean enabled) {

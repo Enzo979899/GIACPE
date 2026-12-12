@@ -9,6 +9,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 
 @Configuration
@@ -18,9 +19,12 @@ class DetectionIngestionSecurity {
     @Bean
     @Order(1)
     SecurityFilterChain detectionIngestionFilterChain(HttpSecurity http) throws Exception {
+        var paths = PathPatternRequestMatcher.withDefaults();
         return http
-                .securityMatcher(PathPatternRequestMatcher.withDefaults()
-                        .matcher(HttpMethod.POST, DetectionIngestionController.PATH))
+                .securityMatcher(new OrRequestMatcher(
+                        paths.matcher(HttpMethod.POST, DetectionIngestionController.PATH),
+                        paths.matcher(HttpMethod.POST, DetectionCommunicationController.HEARTBEAT_PATH),
+                        paths.matcher(HttpMethod.POST, DetectionCommunicationController.FAILURE_PATH)))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(requests -> requests.anyRequest().permitAll())
