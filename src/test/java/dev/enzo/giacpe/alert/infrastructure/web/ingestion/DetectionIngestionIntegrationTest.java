@@ -164,7 +164,7 @@ class DetectionIngestionIntegrationTest {
         send(request, TOKEN).andExpect(status().isCreated());
         send(request, TOKEN).andExpect(status().isOk());
         UUID alert = alertId();
-        UUID evidence = jdbc.sql("SELECT id FROM initial_evidence WHERE event_id = :event")
+        UUID evidence = jdbc.sql("SELECT id FROM detection_evidence WHERE event_id = :event")
                 .param("event", event).query(UUID.class).single();
 
         String alertPath = "/api/alerts/" + alert + "/evidence";
@@ -210,7 +210,7 @@ class DetectionIngestionIntegrationTest {
                 .param("camera", CAMERA).param("alert", alert).query(UUID.class).single();
         mvc.perform(get("/api/alerts/{alert}/evidence" + suffix, unrelatedAlert).session(admin))
                 .andExpect(status().isNotFound());
-        assertEquals(1L, jdbc.sql("SELECT count(*) FROM evidence_media.initial_captures WHERE event_id = :event")
+        assertEquals(1L, jdbc.sql("SELECT count(*) FROM evidence_media.assets WHERE event_id = :event")
                 .param("event", event).query(Long.class).single());
     }
 
@@ -230,22 +230,181 @@ class DetectionIngestionIntegrationTest {
     @Test
     void mediaWriteFailureRollsBackToTheSavepointAndKeepsTheAlert() throws Exception {
         jdbc.sql("""
-                ALTER TABLE evidence_media.initial_captures ADD CONSTRAINT test_reject_capture
+                ALTER TABLE evidence_media.assets ADD CONSTRAINT test_reject_capture
                 CHECK (octet_length(content) = 0) NOT VALID
                 """).update();
         try {
             send(withInitialCapture(imageCapture(sampleCapture())), TOKEN).andExpect(status().isCreated());
             assertFailedCapture("STORAGE_FAILED");
         } finally {
-            jdbc.sql("ALTER TABLE evidence_media.initial_captures DROP CONSTRAINT test_reject_capture").update();
+            jdbc.sql("ALTER TABLE evidence_media.assets DROP CONSTRAINT test_reject_capture").update();
         }
+    }
+
+    @Test
+    void optionalUpdateCaptureSurvivesDiscardAndCanBeSuppressedByAnAdministrator() throws Exception {
+        UUID adminId = recipient("GLOBAL_ADMIN", true);
+        MockHttpSession admin = login(adminId);
+        MockHttpSession manager = login(recipient("MANAGER", true));
+        byte[] image = sampleCapture();
+        UUID updateId = UUID.randomUUID();
+        send(body(event, "INICIO", 1, CAMERA, zone), TOKEN).andExpect(status().isCreated());
+        send(body(UUID.randomUUID(), "ACTUALIZACION", 2, CAMERA, zone), TOKEN).andExpect(status().isCreated());
+        String update = body(updateId, "ACTUALIZACION", 3, CAMERA, zone)
+                .replace("\"detectedAt\"", "\"updateCapture\":" + imageCapture(image) + ",\"detectedAt\"");
+        send(update, TOKEN).andExpect(status().isCreated());
+        send(update, TOKEN).andExpect(status().isOk());
+        UUID alert = alertId();
+        UUID capture = evidenceId(updateId, "UPDATE_CAPTURE");
+        String path = "/api/alerts/" + alert + "/evidence";
+        String capturePath = path + "/" + capture;
+        mvc.perform(get(path).session(manager)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[1].type").value("UPDATE_CAPTURE"))
+                .andExpect(jsonPath("$[1].eventId").value(updateId.toString()));
+        mvc.perform(post("/api/alerts/{alert}/discard", alert).session(manager).with(csrf())
+                        .contentType(APPLICATION_JSON).content("{}"))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(capturePath + "/content").session(manager)).andExpect(status().isOk())
+                .andExpect(content().bytes(image));
+
+        suppress(capturePath, manager, "{\"reason\":\"Authorized disposal\"}").andExpect(status().isForbidden());
+        suppress(capturePath, admin, "{}").andExpect(status().isBadRequest());
+        suppress(capturePath, admin, "{\"reason\":\"Authorized disposal\"}").andExpect(status().isNoContent());
+        suppress(capturePath, admin, "{\"reason\":\"Repeated request\"}").andExpect(status().isNoContent());
+        mvc.perform(get(capturePath + "/content").session(manager)).andExpect(status().isNotFound());
+        mvc.perform(get(path).session(manager)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[1].suppressedAt").isString())
+                .andExpect(jsonPath("$[1].contentUrl").doesNotExist());
+        deliver(updateId, "UPDATE_CAPTURE", "image/png", image, TOKEN).andExpect(status().isConflict());
+        send(update, TOKEN).andExpect(status().isOk());
+
+        assertEquals(0L, jdbc.sql("SELECT count(*) FROM evidence_media.assets WHERE id = :id")
+                .param("id", capture).query(Long.class).single());
+        var audit = history.findByAlert(alert).entries().stream()
+                .filter(entry -> entry.type().equals("EVIDENCE_SUPPRESSED")).toList();
+        assertEquals(1, audit.size());
+        assertEquals(adminId, audit.getFirst().actorId());
+        assertEquals(capture.toString(), audit.getFirst().details().get("evidenceId"));
+        assertEquals(updateId.toString(), audit.getFirst().details().get("eventId"));
+        assertEquals("Authorized disposal", audit.getFirst().details().get("reason"));
+        assertEquals("DISCARDED", alertField("status"));
+        mvc.perform(get("/api/alerts/{alert}", alert).session(admin))
+                .andExpect(jsonPath("$.alert.evidenceAvailable").value(false));
+        assertCounts(1, 3, 3);
+    }
+
+    @Test
+    void selectedClipPlaysFromTheResolvedIncidentAndHasOneCopy() throws Exception {
+        byte[] clip;
+        try (var fixture = getClass().getResourceAsStream("/evidence/selected-clip.mp4")) {
+            clip = fixture.readAllBytes();
+        }
+        byte[] image = sampleCapture();
+        MockHttpSession admin = login(recipient("GLOBAL_ADMIN", true));
+        send(withInitialCapture(imageCapture(image)), TOKEN).andExpect(status().isCreated());
+        deliver(event, "SELECTED_CLIP", "video/mp4", clip, OTHER_TOKEN).andExpect(status().isForbidden());
+        deliver(event, "SELECTED_CLIP", "video/mp4", new byte[]{1, 2, 3}, TOKEN)
+                .andExpect(status().isBadRequest());
+        byte[] tooLong = clip.clone();
+        var boxes = java.nio.ByteBuffer.wrap(tooLong);
+        int movieHeader = new String(tooLong, StandardCharsets.ISO_8859_1).indexOf("mvhd") + 4;
+        boxes.putInt(movieHeader + 16, boxes.getInt(movieHeader + 12) * 16);
+        deliver(event, "SELECTED_CLIP", "video/mp4", tooLong, TOKEN).andExpect(status().isBadRequest());
+        deliver(event, "SELECTED_CLIP", "video/mp4", new byte[ShortMp4.MAX_BYTES + 1], TOKEN)
+                .andExpect(status().is(413));
+        deliver(event, "SELECTED_CLIP", "video/mp4", clip, TOKEN).andExpect(status().isCreated());
+        UUID clipId = evidenceId(event, "SELECTED_CLIP");
+        deliver(event, "SELECTED_CLIP", "video/mp4", clip, TOKEN).andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(clipId.toString()));
+
+        UUID incident = openIncident();
+        closeExceptionally(incident, admin);
+        send(end(2), TOKEN).andExpect(status().isCreated());
+        String path = "/api/incidents/" + incident + "/evidence";
+        String contentPath = path + "/" + clipId + "/content";
+        mvc.perform(get(path).session(admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[1].type").value("SELECTED_CLIP"))
+                .andExpect(jsonPath("$[1].eventId").value(event.toString()))
+                .andExpect(jsonPath("$[1].contentUrl").value(contentPath));
+        mvc.perform(get(contentPath).session(admin)).andExpect(status().isOk())
+                .andExpect(content().contentType("video/mp4")).andExpect(content().bytes(clip));
+        mvc.perform(get(contentPath).session(admin).header("Range", "bytes=0-15"))
+                .andExpect(status().isPartialContent())
+                .andExpect(header().string("Content-Range", "bytes 0-15/" + clip.length))
+                .andExpect(content().bytes(java.util.Arrays.copyOf(clip, 16)));
+        mvc.perform(get(contentPath)).andExpect(status().isUnauthorized());
+
+        assertEquals(2L, jdbc.sql("SELECT count(*) FROM evidence_media.assets WHERE event_id = :event")
+                .param("event", event).query(Long.class).single());
+        suppress("/api/alerts/" + alertId() + "/evidence/" + clipId, admin, "{\"reason\":\"Dispose clip\"}")
+                .andExpect(status().isNoContent());
+        mvc.perform(get(contentPath).session(admin)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/alerts/{alert}", alertId()).session(admin))
+                .andExpect(jsonPath("$.alert.evidenceAvailable").value(true));
+        assertEquals("RESOLVED", incidentStatus(incident));
+        assertCounts(1, 2, 2);
+    }
+
+    @Test
+    void recoveredCaptureFillsTheOriginalSlotAfterAnInterruptionAndResolution() throws Exception {
+        MockHttpSession admin = login(recipient("GLOBAL_ADMIN", true));
+        byte[] image = sampleCapture();
+        send(withInitialCapture("{\"failure\":\"DELIVERY_FAILED\"}"), TOKEN).andExpect(status().isCreated());
+        UUID capture = evidenceId(event, "INITIAL_CAPTURE");
+        UUID incident = openIncident();
+        interruptTracking();
+        closeExceptionally(incident, admin);
+        heartbeat().andExpect(status().isNoContent());
+
+        deliver(UUID.randomUUID(), "INITIAL_CAPTURE", "image/png", image, TOKEN).andExpect(status().isNotFound());
+        deliver(event, "UPDATE_CAPTURE", "image/png", image, TOKEN).andExpect(status().isBadRequest());
+        deliver(event, "INITIAL_CAPTURE", "image/png", image, TOKEN).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(capture.toString()));
+        deliver(event, "INITIAL_CAPTURE", "image/png", image, TOKEN).andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(capture.toString()));
+
+        var other = new BufferedImage(3, 3, BufferedImage.TYPE_INT_RGB);
+        var bytes = new ByteArrayOutputStream();
+        ImageIO.write(other, "png", bytes);
+        deliver(event, "INITIAL_CAPTURE", "image/png", bytes.toByteArray(), TOKEN).andExpect(status().isConflict());
+        String path = "/api/incidents/" + incident + "/evidence";
+        mvc.perform(get(path).session(admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].failure").doesNotExist())
+                .andExpect(jsonPath("$[0].eventId").value(event.toString()))
+                .andExpect(jsonPath("$[0].capturedAt").value(DETECTED_AT));
+        mvc.perform(get(path + "/" + capture + "/content").session(admin)).andExpect(status().isOk())
+                .andExpect(content().bytes(image));
+        assertEquals("CONFIRMED", alertField("status"));
+        assertEquals("RESOLVED", incidentStatus(incident));
+        assertEquals(0L, endRequestCount(incident));
+        pendingEndRequests(TOKEN).andExpect(content().json("[]"));
+        assertCounts(1);
+    }
+
+    private UUID evidenceId(UUID eventId, String type) {
+        return jdbc.sql("SELECT id FROM detection_evidence WHERE event_id = :event AND evidence_type = :type")
+                .param("event", eventId).param("type", type).query(UUID.class).single();
+    }
+
+    private ResultActions suppress(String path, MockHttpSession session, String body) throws Exception {
+        return mvc.perform(post(path + "/suppression").session(session).with(csrf())
+                .contentType(APPLICATION_JSON).content(body));
+    }
+
+    private ResultActions deliver(UUID eventId, String type, String mediaType, byte[] bytes, String token)
+            throws Exception {
+        return mvc.perform(put(EvidenceDeliveryController.PATH, eventId, type).contentType(mediaType)
+                .header(AUTHORIZATION, "Bearer " + token).content(bytes));
     }
 
     private void assertFailedCapture(String failure) throws Exception {
         MockHttpSession admin = login(recipient("GLOBAL_ADMIN", true));
         UUID alert = alertId();
         String path = "/api/alerts/" + alert + "/evidence";
-        UUID evidence = jdbc.sql("SELECT id FROM initial_evidence WHERE event_id = :event")
+        UUID evidence = jdbc.sql("SELECT id FROM detection_evidence WHERE event_id = :event")
                 .param("event", event).query(UUID.class).single();
         mvc.perform(get(path).session(admin)).andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].failure").value(failure))
