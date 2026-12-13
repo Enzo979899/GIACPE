@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -29,8 +30,8 @@ public class IncidentController {
     }
 
     @GetMapping
-    public List<IncidentResponse> list() {
-        return incidents.list().stream().map(IncidentResponse::from).toList();
+    public List<IncidentResponse> list(@RequestParam(defaultValue = "false") boolean archived) {
+        return incidents.list(archived).stream().map(IncidentResponse::from).toList();
     }
 
     @GetMapping("/{id}")

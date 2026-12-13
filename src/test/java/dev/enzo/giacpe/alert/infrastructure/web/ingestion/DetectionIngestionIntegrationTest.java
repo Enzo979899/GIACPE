@@ -295,7 +295,7 @@ class DetectionIngestionIntegrationTest {
     }
 
     @Test
-    void selectedClipPlaysFromTheResolvedIncidentAndHasOneCopy() throws Exception {
+    void selectedClipSurvivesArchivingUntilExplicitSuppression() throws Exception {
         byte[] clip;
         try (var fixture = getClass().getResourceAsStream("/evidence/selected-clip.mp4")) {
             clip = fixture.readAllBytes();
@@ -325,6 +325,8 @@ class DetectionIngestionIntegrationTest {
         UUID incident = openIncident();
         closeExceptionally(incident, admin);
         send(end(2), TOKEN).andExpect(status().isCreated());
+        mvc.perform(post("/api/incidents/{id}/archive", incident).session(admin).with(csrf()))
+                .andExpect(status().isNoContent());
         String path = "/api/incidents/" + incident + "/evidence";
         String contentPath = path + "/" + clipId + "/content";
         mvc.perform(get(path).session(admin)).andExpect(status().isOk())

@@ -32,8 +32,8 @@ public class IncidentQueryService {
         this.officers = officers;
     }
 
-    public List<View> list() {
-        return incidents.list(officerScope());
+    public List<View> list(boolean archived) {
+        return incidents.list(officerScope(), archived);
     }
 
     public View detail(UUID incidentId) {

@@ -8,11 +8,11 @@ import java.util.Map;
 import java.util.UUID;
 
 public record CaseHistoryResponse(UUID alertId, UUID incidentId, UUID cameraId, UUID zoneId,
-                                  String maxPriority, List<Entry> entries) {
+                                  String maxPriority, Instant archivedAt, List<Entry> entries) {
 
     static CaseHistoryResponse from(CaseHistory history) {
         return new CaseHistoryResponse(history.alertId(), history.incidentId(), history.cameraId(),
-                history.zoneId(), AlertResponse.priorityValue(history.maxPriority()),
+                history.zoneId(), AlertResponse.priorityValue(history.maxPriority()), history.archivedAt(),
                 history.entries().stream().map(Entry::from).toList());
     }
 

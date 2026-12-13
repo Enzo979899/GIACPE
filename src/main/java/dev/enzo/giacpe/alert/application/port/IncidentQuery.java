@@ -9,7 +9,7 @@ import java.util.UUID;
 
 public interface IncidentQuery {
 
-    List<View> list(Optional<UUID> officerScope);
+    List<View> list(Optional<UUID> officerScope, boolean archived);
 
     Optional<View> find(UUID incidentId, Optional<UUID> officerScope);
 
