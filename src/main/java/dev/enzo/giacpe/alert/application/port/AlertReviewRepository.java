@@ -11,6 +11,8 @@ public interface AlertReviewRepository {
 
     List<Alert> findPending();
 
+    List<Alert> findArchived();
+
     Optional<Alert> find(UUID id);
 
     Optional<Alert> lock(UUID id);

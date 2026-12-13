@@ -43,6 +43,12 @@ public class PostgresAlertReviewRepositoryAdapter implements AlertReviewReposito
     }
 
     @Override
+    public List<Alert> findArchived() {
+        return jdbc.sql(SELECT_ALERT + "WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, id")
+                .query(ALERT).list();
+    }
+
+    @Override
     public Optional<Alert> find(UUID id) {
         return jdbc.sql(SELECT_ALERT + "WHERE id = :id").param("id", id).query(ALERT).optional();
     }
