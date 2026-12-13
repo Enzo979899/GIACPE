@@ -18,6 +18,8 @@ public interface DetectionEventRepository {
 
     void insertStart(AcceptedEvent event, Alert alert, Alert.HistoryEntry history);
 
+    void markEvidenceAvailable(UUID alertId);
+
     void append(AcceptedEvent event, Alert.HistoryEntry history);
 
     Optional<Incident> raisePriority(UUID alertId, Alert.Priority priority);

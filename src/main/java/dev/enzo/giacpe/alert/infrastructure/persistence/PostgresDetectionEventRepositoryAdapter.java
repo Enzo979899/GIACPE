@@ -87,6 +87,12 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
     }
 
     @Override
+    public void markEvidenceAvailable(UUID alertId) {
+        jdbc.sql("UPDATE alerts SET evidence_available = true WHERE id = :id")
+                .param("id", alertId).update();
+    }
+
+    @Override
     public void append(AcceptedEvent accepted, Alert.HistoryEntry history) {
         DetectionEvent event = accepted.event();
         jdbc.sql("""

@@ -33,11 +33,12 @@ public class DetectionIngestionService implements DetectionIngestion {
     private final DetectionCommunicationService monitor;
     private final DetectionIngestionNotifier notifier;
     private final Clock clock;
+    private final InitialEvidenceService evidence;
 
     public DetectionIngestionService(DetectionEventRepository events, DetectionCameraLookup cameras,
                                      AlertReviewRepository alerts, DetectionCommunicationRepository communication,
                                      DetectionCommunicationService monitor, DetectionIngestionNotifier notifier,
-                                     Clock clock) {
+                                     Clock clock, InitialEvidenceService evidence) {
         this.events = events;
         this.cameras = cameras;
         this.alerts = alerts;
@@ -45,13 +46,18 @@ public class DetectionIngestionService implements DetectionIngestion {
         this.monitor = monitor;
         this.notifier = notifier;
         this.clock = clock;
+        this.evidence = evidence;
     }
 
     @Override
-    public Receipt ingest(DetectionEvent event, UUID authorizedCameraId) {
+    public Receipt ingest(DetectionEvent event, UUID authorizedCameraId, Capture capture) {
         validate(event);
         if (!event.cameraId().equals(authorizedCameraId)) {
             throw new ApplicationException(FORBIDDEN, "The producer is not authorized for this camera");
+        }
+
+        if (capture != null && event.kind() != INICIO) {
+            throw new ApplicationException(INVALID_INPUT, "Initial capture is only allowed on INICIO");
         }
 
         var camera = cameras.lockById(event.cameraId());
@@ -100,7 +106,7 @@ public class DetectionIngestionService implements DetectionIngestion {
         }
 
         Receipt receipt = latest.isEmpty() ? start(event, receivedAt, camera
-                .orElseThrow(() -> new ApplicationException(NOT_FOUND, "Camera not found")))
+                .orElseThrow(() -> new ApplicationException(NOT_FOUND, "Camera not found")), capture)
                 : continueTracking(event, latest.get(), receivedAt);
         if (connection.isEmpty() && camera.filter(DetectionCameraLookup.Origin::active).isPresent()) {
             monitor.startMonitoring(event.cameraId(), receivedAt);
@@ -108,7 +114,8 @@ public class DetectionIngestionService implements DetectionIngestion {
         return receipt;
     }
 
-    private Receipt start(DetectionEvent event, Instant receivedAt, DetectionCameraLookup.Origin camera) {
+    private Receipt start(DetectionEvent event, Instant receivedAt, DetectionCameraLookup.Origin camera,
+                          Capture capture) {
         if (!camera.active()) {
             throw new ApplicationException(FORBIDDEN, "The camera is inactive");
         }
@@ -121,6 +128,11 @@ public class DetectionIngestionService implements DetectionIngestion {
                 event.detectionType(), priority, Alert.Status.PENDING, false);
         AcceptedEvent accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority, null);
         events.insertStart(accepted, alert, new Alert.HistoryEntry(receivedAt, "Detection tracking started"));
+        if (evidence.record(accepted, capture)) {
+            events.markEvidenceAvailable(alert.id());
+            alert = new Alert(alert.id(), alert.cameraId(), alert.zoneId(), alert.detectedAt(),
+                    alert.detectionType(), priority, alert.status(), true);
+        }
         notifier.alertCreated(alert, receivedAt);
         return new Receipt(accepted, false);
     }

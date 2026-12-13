@@ -24,6 +24,9 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -31,6 +34,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
@@ -146,6 +150,126 @@ class DetectionIngestionIntegrationTest {
                 .andExpect(jsonPath("$.alertId").value(firstAlert.toString()));
         send(finish, TOKEN).andExpect(status().isOk());
         assertCounts(2, 6, 6);
+    }
+
+    @Test
+    void initialCaptureIsSharedByAlertAndIncidentAndProtectedByTheirPermissions() throws Exception {
+        byte[] image = sampleCapture();
+        String request = withInitialCapture(imageCapture(image));
+        MockHttpSession admin = login(recipient("GLOBAL_ADMIN", true));
+        UUID officerId = recipient("FIELD_OFFICER", true);
+        MockHttpSession officer = login(officerId);
+
+        send(request, OTHER_TOKEN).andExpect(status().isForbidden());
+        send(request, TOKEN).andExpect(status().isCreated());
+        send(request, TOKEN).andExpect(status().isOk());
+        UUID alert = alertId();
+        UUID evidence = jdbc.sql("SELECT id FROM initial_evidence WHERE event_id = :event")
+                .param("event", event).query(UUID.class).single();
+
+        String alertPath = "/api/alerts/" + alert + "/evidence";
+        String suffix = "/" + evidence + "/content";
+        mvc.perform(get(alertPath).session(admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(evidence.toString()))
+                .andExpect(jsonPath("$[0].type").value("INITIAL_CAPTURE"))
+                .andExpect(jsonPath("$[0].cameraId").value(CAMERA.toString()))
+                .andExpect(jsonPath("$[0].eventId").value(event.toString()))
+                .andExpect(jsonPath("$[0].situationId").value(situation.toString()))
+                .andExpect(jsonPath("$[0].capturedAt").value(DETECTED_AT))
+                .andExpect(jsonPath("$[0].sizeBytes").value(image.length))
+                .andExpect(jsonPath("$[0].contentUrl").value(alertPath + suffix));
+        mvc.perform(get(alertPath + suffix).session(admin)).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(content().contentType("image/png")).andExpect(content().bytes(image));
+        mvc.perform(get(alertPath + suffix)).andExpect(status().isUnauthorized());
+        mvc.perform(get(alertPath + suffix).session(officer)).andExpect(status().isForbidden());
+
+        mvc.perform(post("/api/alerts/{id}/confirmation", alert)
+                .session(admin).with(csrf()).contentType(APPLICATION_JSON).content("{}"))
+                .andExpect(status().isCreated());
+        UUID incident = jdbc.sql("SELECT id FROM incidents WHERE alert_id = :alert")
+                .param("alert", alert).query(UUID.class).single();
+        String incidentPath = "/api/incidents/" + incident + "/evidence";
+        mvc.perform(get(incidentPath).session(admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(evidence.toString()))
+                .andExpect(jsonPath("$[0].contentUrl").value(incidentPath + suffix));
+        mvc.perform(get(incidentPath + suffix).session(officer)).andExpect(status().isNotFound());
+        try {
+            jdbc.sql("UPDATE incidents SET responsible_officer_id = :officer WHERE id = :id")
+                    .param("officer", officerId).param("id", incident).update();
+            mvc.perform(get(incidentPath + suffix).session(officer)).andExpect(status().isOk())
+                    .andExpect(content().bytes(image));
+        } finally {
+            jdbc.sql("UPDATE incidents SET responsible_officer_id = NULL WHERE id = :id")
+                    .param("id", incident).update();
+        }
+        send(body(UUID.randomUUID(), "INICIO", 1, CAMERA, zone).replace(situation.toString(),
+                UUID.randomUUID().toString()), TOKEN).andExpect(status().isCreated());
+        UUID unrelatedAlert = jdbc.sql("SELECT id FROM alerts WHERE camera_id = :camera AND id <> :alert")
+                .param("camera", CAMERA).param("alert", alert).query(UUID.class).single();
+        mvc.perform(get("/api/alerts/{alert}/evidence" + suffix, unrelatedAlert).session(admin))
+                .andExpect(status().isNotFound());
+        assertEquals(1L, jdbc.sql("SELECT count(*) FROM evidence_media.initial_captures WHERE event_id = :event")
+                .param("event", event).query(Long.class).single());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"GENERATION_FAILED", "DELIVERY_FAILED", "INVALID_IMAGE", "NOT_PROVIDED"})
+    void captureFailureKeepsTheAlertAndHasNoDownload(String failure) throws Exception {
+        String request = switch (failure) {
+            case "NOT_PROVIDED" -> body(event, "INICIO", 1, CAMERA, zone);
+            case "INVALID_IMAGE" -> withInitialCapture(imageCapture(new byte[]{1, 2, 3}));
+            default -> withInitialCapture("{\"failure\":\"%s\"}".formatted(failure));
+        };
+        send(request, TOKEN).andExpect(status().isCreated());
+        send(withInitialCapture(imageCapture(sampleCapture())), TOKEN).andExpect(status().isOk());
+        assertFailedCapture(failure);
+    }
+
+    @Test
+    void mediaWriteFailureRollsBackToTheSavepointAndKeepsTheAlert() throws Exception {
+        jdbc.sql("""
+                ALTER TABLE evidence_media.initial_captures ADD CONSTRAINT test_reject_capture
+                CHECK (octet_length(content) = 0) NOT VALID
+                """).update();
+        try {
+            send(withInitialCapture(imageCapture(sampleCapture())), TOKEN).andExpect(status().isCreated());
+            assertFailedCapture("STORAGE_FAILED");
+        } finally {
+            jdbc.sql("ALTER TABLE evidence_media.initial_captures DROP CONSTRAINT test_reject_capture").update();
+        }
+    }
+
+    private void assertFailedCapture(String failure) throws Exception {
+        MockHttpSession admin = login(recipient("GLOBAL_ADMIN", true));
+        UUID alert = alertId();
+        String path = "/api/alerts/" + alert + "/evidence";
+        UUID evidence = jdbc.sql("SELECT id FROM initial_evidence WHERE event_id = :event")
+                .param("event", event).query(UUID.class).single();
+        mvc.perform(get(path).session(admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].failure").value(failure))
+                .andExpect(jsonPath("$[0].contentUrl").doesNotExist());
+        mvc.perform(get(path + "/{evidence}/content", evidence).session(admin)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/alerts/{alert}", alert).session(admin))
+                .andExpect(jsonPath("$.alert.status").value("PENDING"))
+                .andExpect(jsonPath("$.alert.evidenceAvailable").value(false));
+    }
+
+    private String withInitialCapture(String capture) {
+        return body(event, "INICIO", 1, CAMERA, zone)
+                .replace("\"detectedAt\"", "\"initialCapture\":" + capture + ",\"detectedAt\"");
+    }
+
+    private static String imageCapture(byte[] image) {
+        return "{\"mediaType\":\"image/png\",\"contentBase64\":\"%s\"}"
+                .formatted(Base64.getEncoder().encodeToString(image));
+    }
+
+    private static byte[] sampleCapture() throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "png", bytes);
+        return bytes.toByteArray();
     }
 
     @Test
