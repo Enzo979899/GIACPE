@@ -33,6 +33,12 @@ public class AlertReviewService {
     }
 
     @Transactional(readOnly = true)
+    public List<Alert> archived() {
+        reviewerId();
+        return alerts.findArchived();
+    }
+
+    @Transactional(readOnly = true)
     public AlertDetail detail(UUID id) {
         reviewerId();
         Alert alert = alerts.find(id).orElseThrow(AlertReviewService::notFound);
