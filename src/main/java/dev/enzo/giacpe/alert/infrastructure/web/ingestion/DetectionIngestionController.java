@@ -48,7 +48,13 @@ class DetectionIngestionController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .header(HttpHeaders.WWW_AUTHENTICATE, "Bearer").build();
         }
-        var receipt = ingestion.ingest(request.toEvent(), cameraId.get(), InitialCaptureRequest.parse(request.initialCapture()));
+        var eventRequest = request.toEvent();
+        if ((present(request.initialCapture()) && eventRequest.kind() != DetectionEvent.Kind.INICIO)
+                || (present(request.updateCapture()) && eventRequest.kind() != DetectionEvent.Kind.ACTUALIZACION)) {
+            throw new ApplicationException(INVALID_INPUT, "Capture field does not match the event kind");
+        }
+        var capture = present(request.updateCapture()) ? request.updateCapture() : request.initialCapture();
+        var receipt = ingestion.ingest(eventRequest, cameraId.get(), CaptureRequest.parse(capture));
         var accepted = receipt.accepted();
         var event = accepted.event();
         return ResponseEntity.status(receipt.replay() ? HttpStatus.OK : HttpStatus.CREATED)
@@ -64,9 +70,13 @@ class DetectionIngestionController {
         return problem;
     }
 
+    private static boolean present(JsonNode capture) {
+        return capture != null && !capture.isNull();
+    }
+
     record EventRequest(UUID eventId, UUID situationId, String kind, JsonNode sequence,
                         UUID cameraId, UUID zoneId, JsonNode detectionType, String priority, JsonNode detectedAt,
-                        JsonNode endReason, JsonNode recovered, JsonNode initialCapture) {
+                        JsonNode endReason, JsonNode recovered, JsonNode initialCapture, JsonNode updateCapture) {
 
         DetectionEvent toEvent() {
             if (sequence == null || !sequence.isIntegralNumber() || !sequence.canConvertToLong()) {
