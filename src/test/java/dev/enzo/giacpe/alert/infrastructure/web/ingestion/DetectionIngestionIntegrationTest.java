@@ -313,6 +313,10 @@ class DetectionIngestionIntegrationTest {
         deliver(event, "SELECTED_CLIP", "video/mp4", tooLong, TOKEN).andExpect(status().isBadRequest());
         deliver(event, "SELECTED_CLIP", "video/mp4", new byte[ShortMp4.MAX_BYTES + 1], TOKEN)
                 .andExpect(status().is(413));
+        deliver(event, "SELECTED_CLIP", "video/mp4", truncateClipMedia(clip), TOKEN)
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/alerts/{alert}/evidence", alertId()).session(admin))
+                .andExpect(jsonPath("$.length()").value(1));
         deliver(event, "SELECTED_CLIP", "video/mp4", clip, TOKEN).andExpect(status().isCreated());
         UUID clipId = evidenceId(event, "SELECTED_CLIP");
         deliver(event, "SELECTED_CLIP", "video/mp4", clip, TOKEN).andExpect(status().isOk())
@@ -382,6 +386,21 @@ class DetectionIngestionIntegrationTest {
         assertEquals(0L, endRequestCount(incident));
         pendingEndRequests(TOKEN).andExpect(content().json("[]"));
         assertCounts(1);
+    }
+
+    private static byte[] truncateClipMedia(byte[] clip) {
+        var original = java.nio.ByteBuffer.wrap(clip);
+        int media = original.getInt(0);
+        assertEquals(1, original.getInt(media));
+        assertEquals("mdat", new String(clip, media + 4, 4, StandardCharsets.US_ASCII));
+        int mediaEnd = media + Math.toIntExact(original.getLong(media + 8));
+        int truncatedMediaSize = 17;
+        return java.nio.ByteBuffer.allocate(media + truncatedMediaSize + clip.length - mediaEnd)
+                .put(clip, 0, media + 8)
+                .putLong(truncatedMediaSize)
+                .put((byte) 0)
+                .put(clip, mediaEnd, clip.length - mediaEnd)
+                .array();
     }
 
     private UUID evidenceId(UUID eventId, String type) {
