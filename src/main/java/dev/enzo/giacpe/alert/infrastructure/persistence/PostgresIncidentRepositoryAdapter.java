@@ -136,11 +136,13 @@ public class PostgresIncidentRepositoryAdapter implements IncidentActivationRepo
     }
 
     @Override
-    public List<View> list(Optional<UUID> officerScope) {
+    public List<View> list(Optional<UUID> officerScope, boolean archived) {
         return jdbc.sql(SELECT_VIEW + """
-                WHERE CAST(:officerId AS uuid) IS NULL OR responsible_officer_id = :officerId
-                ORDER BY id
-                """).param("officerId", officerScope.orElse(null)).query(VIEW).list();
+                JOIN alerts a ON a.id = i.alert_id
+                WHERE (a.archived_at IS NOT NULL) = :archived
+                  AND (CAST(:officerId AS uuid) IS NULL OR i.responsible_officer_id = :officerId)
+                ORDER BY a.archived_at DESC, i.id
+                """).param("archived", archived).param("officerId", officerScope.orElse(null)).query(VIEW).list();
     }
 
     @Override
