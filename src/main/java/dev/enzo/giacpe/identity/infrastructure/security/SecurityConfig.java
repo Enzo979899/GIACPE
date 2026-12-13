@@ -88,7 +88,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.DELETE, "/api/floors/*", "/api/floor-plans/*",
                                 "/api/floor-plans/*/cameras/*", "/api/floor-plans/*/zones/*")
                         .hasRole("GLOBAL_ADMIN")
-                        .requestMatchers(HttpMethod.GET, "/api/alerts", "/api/alerts/*", "/api/alerts/*/history")
+                        .requestMatchers(HttpMethod.GET, "/api/alerts", "/api/alerts/*", "/api/alerts/*/history",
+                                "/api/alerts/*/evidence", "/api/alerts/*/evidence/*/content")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
                         .requestMatchers(HttpMethod.POST, "/api/alerts/*/confirmation", "/api/alerts/*/discard",
                                 "/api/incidents/*/activation", "/api/incidents/*/assignment",
@@ -102,7 +103,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/incidents/*/resolution-requests")
                         .hasAnyRole("GLOBAL_ADMIN", "FIELD_OFFICER")
                         .requestMatchers(HttpMethod.GET, "/api/incidents", "/api/incidents/*",
-                                "/api/incidents/*/history", "/api/incidents/*/report")
+                                "/api/incidents/*/history", "/api/incidents/*/report",
+                                "/api/incidents/*/evidence", "/api/incidents/*/evidence/*/content")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER", "FIELD_OFFICER")
                         .anyRequest().denyAll()
                 )
