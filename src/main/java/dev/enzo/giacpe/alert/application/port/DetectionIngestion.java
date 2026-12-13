@@ -2,7 +2,7 @@ package dev.enzo.giacpe.alert.application.port;
 
 import dev.enzo.giacpe.alert.application.port.DetectionEventRepository.AcceptedEvent;
 import dev.enzo.giacpe.alert.domain.model.DetectionEvent;
-import dev.enzo.giacpe.alert.domain.model.InitialEvidence.Failure;
+import dev.enzo.giacpe.alert.domain.model.DetectionEvidence.Failure;
 
 import java.util.UUID;
 

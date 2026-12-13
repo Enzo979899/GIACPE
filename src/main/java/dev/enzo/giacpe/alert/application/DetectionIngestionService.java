@@ -18,6 +18,8 @@ import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 import static dev.enzo.giacpe.alert.domain.model.DetectionEvent.Kind.*;
+import static dev.enzo.giacpe.alert.domain.model.DetectionEvidence.Type.INITIAL_CAPTURE;
+import static dev.enzo.giacpe.alert.domain.model.DetectionEvidence.Type.UPDATE_CAPTURE;
 import static dev.enzo.giacpe.shared.application.ApplicationException.Kind.*;
 
 public class DetectionIngestionService implements DetectionIngestion {
@@ -33,12 +35,12 @@ public class DetectionIngestionService implements DetectionIngestion {
     private final DetectionCommunicationService monitor;
     private final DetectionIngestionNotifier notifier;
     private final Clock clock;
-    private final InitialEvidenceService evidence;
+    private final EvidenceWriteService evidence;
 
     public DetectionIngestionService(DetectionEventRepository events, DetectionCameraLookup cameras,
                                      AlertReviewRepository alerts, DetectionCommunicationRepository communication,
                                      DetectionCommunicationService monitor, DetectionIngestionNotifier notifier,
-                                     Clock clock, InitialEvidenceService evidence) {
+                                     Clock clock, EvidenceWriteService evidence) {
         this.events = events;
         this.cameras = cameras;
         this.alerts = alerts;
@@ -56,8 +58,8 @@ public class DetectionIngestionService implements DetectionIngestion {
             throw new ApplicationException(FORBIDDEN, "The producer is not authorized for this camera");
         }
 
-        if (capture != null && event.kind() != INICIO) {
-            throw new ApplicationException(INVALID_INPUT, "Initial capture is only allowed on INICIO");
+        if (capture != null && event.kind() == FIN_SEGUIMIENTO) {
+            throw new ApplicationException(INVALID_INPUT, "Captures are only allowed on INICIO or ACTUALIZACION");
         }
 
         var camera = cameras.lockById(event.cameraId());
@@ -107,7 +109,7 @@ public class DetectionIngestionService implements DetectionIngestion {
 
         Receipt receipt = latest.isEmpty() ? start(event, receivedAt, camera
                 .orElseThrow(() -> new ApplicationException(NOT_FOUND, "Camera not found")), capture)
-                : continueTracking(event, latest.get(), receivedAt);
+                : continueTracking(event, latest.get(), receivedAt, capture);
         if (connection.isEmpty() && camera.filter(DetectionCameraLookup.Origin::active).isPresent()) {
             monitor.startMonitoring(event.cameraId(), receivedAt);
         }
@@ -128,7 +130,7 @@ public class DetectionIngestionService implements DetectionIngestion {
                 event.detectionType(), priority, Alert.Status.PENDING, false);
         AcceptedEvent accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority, null);
         events.insertStart(accepted, alert, new Alert.HistoryEntry(receivedAt, "Detection tracking started"));
-        if (evidence.record(accepted, capture)) {
+        if (evidence.record(accepted, INITIAL_CAPTURE, capture)) {
             events.markEvidenceAvailable(alert.id());
             alert = new Alert(alert.id(), alert.cameraId(), alert.zoneId(), alert.detectedAt(),
                     alert.detectionType(), priority, alert.status(), true);
@@ -137,7 +139,7 @@ public class DetectionIngestionService implements DetectionIngestion {
         return new Receipt(accepted, false);
     }
 
-    private Receipt continueTracking(DetectionEvent event, AcceptedEvent latest, Instant receivedAt) {
+    private Receipt continueTracking(DetectionEvent event, AcceptedEvent latest, Instant receivedAt, Capture capture) {
         if (!event.cameraId().equals(latest.event().cameraId()) || !event.zoneId().equals(latest.event().zoneId())) {
             throw new ApplicationException(FORBIDDEN, "The camera and zone must match the situation's origin");
         }
@@ -165,6 +167,9 @@ public class DetectionIngestionService implements DetectionIngestion {
 
         var accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority, previousMaxPriority);
         events.append(accepted, new Alert.HistoryEntry(receivedAt, description));
+        if (capture != null && evidence.record(accepted, UPDATE_CAPTURE, capture)) {
+            events.markEvidenceAvailable(alert.id());
+        }
         return new Receipt(accepted, false);
     }
 

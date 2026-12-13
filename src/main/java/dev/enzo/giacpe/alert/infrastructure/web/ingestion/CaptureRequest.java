@@ -1,7 +1,7 @@
 package dev.enzo.giacpe.alert.infrastructure.web.ingestion;
 
 import dev.enzo.giacpe.alert.application.port.DetectionIngestion.Capture;
-import dev.enzo.giacpe.alert.domain.model.InitialEvidence.Failure;
+import dev.enzo.giacpe.alert.domain.model.DetectionEvidence.Failure;
 import tools.jackson.databind.JsonNode;
 
 import javax.imageio.ImageIO;
@@ -10,13 +10,13 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.Base64;
 
-final class InitialCaptureRequest {
+final class CaptureRequest {
 
-    private static final int MAX_BYTES = 2 * 1024 * 1024;
+    static final int MAX_BYTES = 2 * 1024 * 1024;
     private static final int MAX_BASE64_LENGTH = ((MAX_BYTES + 2) / 3) * 4;
     private static final long MAX_PIXELS = 12_000_000;
 
-    private InitialCaptureRequest() {}
+    private CaptureRequest() {}
 
     static Capture parse(JsonNode capture) {
         if (capture == null || capture.isNull()) {
@@ -37,24 +37,32 @@ final class InitialCaptureRequest {
         }
 
         String mediaType = text(capture, "mediaType");
+        String encoded = text(capture, "contentBase64");
+        if (encoded.isEmpty() || encoded.length() > MAX_BASE64_LENGTH) {
+            return new Capture.Failed(Failure.INVALID_IMAGE);
+        }
+        try {
+            byte[] bytes = Base64.getDecoder().decode(encoded);
+            if (validImage(mediaType, bytes)) {
+                return new Capture.Image(mediaType, bytes);
+            }
+        } catch (IllegalArgumentException failure) {
+            return new Capture.Failed(Failure.INVALID_IMAGE);
+        }
+        return new Capture.Failed(Failure.INVALID_IMAGE);
+    }
+
+    static boolean validImage(String mediaType, byte[] bytes) {
         String format = switch (mediaType) {
             case "image/jpeg" -> "JPEG";
             case "image/png" -> "PNG";
             default -> "";
         };
-        String encoded = text(capture, "contentBase64");
-        if (format.isEmpty() || encoded.isEmpty() || encoded.length() > MAX_BASE64_LENGTH) {
-            return new Capture.Failed(Failure.INVALID_IMAGE);
-        }
         try {
-            byte[] bytes = Base64.getDecoder().decode(encoded);
-            if (bytes.length <= MAX_BYTES && isValidImage(bytes, format)) {
-                return new Capture.Image(mediaType, bytes);
-            }
-        } catch (IllegalArgumentException | IOException failure) {
-            return new Capture.Failed(Failure.INVALID_IMAGE);
+            return !format.isEmpty() && bytes.length <= MAX_BYTES && isValidImage(bytes, format);
+        } catch (IOException | RuntimeException failure) {
+            return false;
         }
-        return new Capture.Failed(Failure.INVALID_IMAGE);
     }
 
     private static boolean isValidImage(byte[] bytes, String format) throws IOException {

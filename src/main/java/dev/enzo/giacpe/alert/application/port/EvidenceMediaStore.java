@@ -8,4 +8,6 @@ public interface EvidenceMediaStore {
     boolean store(UUID evidenceId, UUID eventId, byte[] bytes);
 
     Optional<byte[]> read(UUID evidenceId);
+
+    void delete(UUID evidenceId);
 }

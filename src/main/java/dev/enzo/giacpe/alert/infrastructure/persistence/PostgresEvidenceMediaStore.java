@@ -30,7 +30,7 @@ class PostgresEvidenceMediaStore implements EvidenceMediaStore {
         return Boolean.TRUE.equals(template.execute((ConnectionCallback<Boolean>) connection -> {
             var savepoint = connection.setSavepoint();
             try (var insert = connection.prepareStatement("""
-                    INSERT INTO evidence_media.initial_captures (id, event_id, content) VALUES (?, ?, ?)
+                    INSERT INTO evidence_media.assets (id, event_id, content) VALUES (?, ?, ?)
                     """)) {
                 insert.setObject(1, evidenceId);
                 insert.setObject(2, eventId);
@@ -39,7 +39,7 @@ class PostgresEvidenceMediaStore implements EvidenceMediaStore {
             } catch (SQLException failure) {
                 connection.rollback(savepoint);
                 connection.releaseSavepoint(savepoint);
-                LOG.warn("Unable to store initial capture for event {} (SQL state {})", eventId,
+                LOG.warn("Unable to store media for event {} (SQL state {})", eventId,
                         failure.getSQLState());
                 return false;
             }
@@ -49,8 +49,13 @@ class PostgresEvidenceMediaStore implements EvidenceMediaStore {
     }
 
     @Override
+    public void delete(UUID evidenceId) {
+        jdbc.sql("DELETE FROM evidence_media.assets WHERE id = :id").param("id", evidenceId).update();
+    }
+
+    @Override
     public Optional<byte[]> read(UUID evidenceId) {
-        return jdbc.sql("SELECT content FROM evidence_media.initial_captures WHERE id = :id")
+        return jdbc.sql("SELECT content FROM evidence_media.assets WHERE id = :id")
                 .param("id", evidenceId).query((row, number) -> row.getBytes("content")).optional();
     }
 }

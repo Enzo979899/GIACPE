@@ -2,7 +2,7 @@ package dev.enzo.giacpe.alert.application;
 
 import dev.enzo.giacpe.alert.application.port.EvidenceMediaStore;
 import dev.enzo.giacpe.alert.application.port.EvidenceRepository;
-import dev.enzo.giacpe.alert.domain.model.InitialEvidence;
+import dev.enzo.giacpe.alert.domain.model.DetectionEvidence;
 import dev.enzo.giacpe.shared.application.ApplicationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,7 +29,7 @@ public class EvidenceQueryService {
         this.media = media;
     }
 
-    public List<InitialEvidence> forAlert(UUID alertId) {
+    public List<DetectionEvidence> forAlert(UUID alertId) {
         alerts.detail(alertId);
         return evidence.findByAlert(alertId);
     }
@@ -39,7 +39,7 @@ public class EvidenceQueryService {
         return content(alertId, evidenceId);
     }
 
-    public List<InitialEvidence> forIncident(UUID incidentId) {
+    public List<DetectionEvidence> forIncident(UUID incidentId) {
         return evidence.findByAlert(incidents.detail(incidentId).incident().alertId());
     }
 
@@ -49,7 +49,7 @@ public class EvidenceQueryService {
 
     private Content content(UUID alertId, UUID evidenceId) {
         var entry = evidence.findByAlertAndId(alertId, evidenceId)
-                .filter(value -> value.failure() == null)
+                .filter(DetectionEvidence::available)
                 .orElseThrow(EvidenceQueryService::notFound);
         return new Content(entry.mediaType(), media.read(entry.id()).orElseThrow(EvidenceQueryService::notFound));
     }
