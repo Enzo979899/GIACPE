@@ -75,6 +75,7 @@ class AlertReviewControllerIntegrationTest {
 
     private final UUID zoneId = UUID.randomUUID();
     private final UUID cameraId = UUID.randomUUID();
+    private final UUID otherCameraId = UUID.randomUUID();
     private final List<UUID> alerts = new ArrayList<>();
     private final List<UUID> reviewers = new ArrayList<>();
 
@@ -82,10 +83,14 @@ class AlertReviewControllerIntegrationTest {
     void createOrigin() {
         jdbc.sql("INSERT INTO zones (id, name, status) VALUES (:id, 'North', 'ACTIVE')")
                 .param("id", zoneId).update();
+        createCamera(cameraId);
+    }
+
+    private void createCamera(UUID id) {
         jdbc.sql("""
                 INSERT INTO cameras (id, technical_reference, status, zone_id)
                 VALUES (:id, :reference, 'ACTIVE', :zone)
-                """).param("id", cameraId).param("reference", cameraId.toString()).param("zone", zoneId).update();
+                """).param("id", id).param("reference", id.toString()).param("zone", zoneId).update();
     }
 
     @AfterEach
@@ -104,7 +109,8 @@ class AlertReviewControllerIntegrationTest {
                     DELETE FROM alerts WHERE id = :id
                     """).param("id", alert).update();
         }
-        jdbc.sql("DELETE FROM cameras WHERE id = :id").param("id", cameraId).update();
+        jdbc.sql("DELETE FROM cameras WHERE id IN (:id, :other)")
+                .param("id", cameraId).param("other", otherCameraId).update();
         jdbc.sql("DELETE FROM zones WHERE id = :id").param("id", zoneId).update();
         for (UUID reviewer : reviewers) {
             jdbc.sql("DELETE FROM audit_events WHERE subject_user_id = :id OR actor_user_id = :id")
@@ -162,6 +168,100 @@ class AlertReviewControllerIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("RESOLVED"));
         mvc.perform(get(ALERTS + "/{id}", discarded).session(manager))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.alert.status").value("DISCARDED"));
+    }
+
+    @Test
+    void activeAttentionCombinesFiltersAndUsesAnInclusiveStartAndExclusiveEnd() throws Exception {
+        String dashboard = "/api/dashboard/active-attention";
+        MockHttpSession manager = login(UserRole.MANAGER);
+        UUID earlier = pending(true);
+        UUID later = pending(true);
+        jdbc.sql("""
+                UPDATE alerts SET detected_at = TIMESTAMPTZ '2026-04-01 08:00:00+00', max_priority = 'LOW'
+                WHERE id = :id
+                """).param("id", earlier).update();
+        jdbc.sql("UPDATE alerts SET detected_at = TIMESTAMPTZ '2026-04-02 08:00:00+00' WHERE id = :id")
+                .param("id", later).update();
+
+        mvc.perform(get(dashboard).session(manager))
+                .andExpect(jsonPath("$[0].id").value(later.toString()));
+        mvc.perform(get(dashboard).session(manager)
+                        .param("type", "ALERT").param("status", "PENDING").param("priority", "LOW")
+                        .param("zoneId", zoneId.toString()).param("cameraId", cameraId.toString())
+                        .param("from", "2026-04-01T08:00:00Z").param("to", "2026-04-02T08:00:00Z"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(earlier.toString()));
+        for (String filter : List.of("zoneId", "cameraId")) {
+            mvc.perform(get(dashboard).session(manager).param(filter, UUID.randomUUID().toString()))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        }
+        mvc.perform(get(dashboard).session(manager).param("to", "2026-04-02T08:00:00Z"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(get(dashboard).session(manager).param("priority", "UNKNOWN"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(dashboard).session(manager)
+                        .param("from", "2026-04-02T08:00:00Z").param("to", "2026-04-01T08:00:00Z"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void markersGroupVisibleSituationsByOriginAndRefreshPriorityAndAssignment() throws Exception {
+        String markers = "/api/map/markers";
+        MockHttpSession manager = login(UserRole.MANAGER);
+        MockHttpSession officer = login(UserRole.FIELD_OFFICER);
+        UUID officerId = reviewers.getLast();
+        UUID low = pending(true);
+        jdbc.sql("UPDATE alerts SET max_priority = 'LOW' WHERE id = :id").param("id", low).update();
+        UUID high = pending(true);
+        createCamera(otherCameraId);
+        UUID other = pending(true);
+        jdbc.sql("UPDATE alerts SET camera_id = :camera, max_priority = 'LOW' WHERE id = :id")
+                .param("camera", otherCameraId).param("id", other).update();
+
+        mvc.perform(get(markers)).andExpect(status().isUnauthorized());
+        mvc.perform(get(markers).session(manager))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].cameraId").value(cameraId.toString()))
+                .andExpect(jsonPath("$[0].total").value(2))
+                .andExpect(jsonPath("$[0].maxPriority").value("HIGH"))
+                .andExpect(jsonPath("$[0].members[0].id").value(high.toString()))
+                .andExpect(jsonPath("$[0].members[1].id").value(low.toString()))
+                .andExpect(jsonPath("$[1].cameraId").value(otherCameraId.toString()))
+                .andExpect(jsonPath("$[1].total").value(1))
+                .andExpect(jsonPath("$[1].members[0].id").value(other.toString()));
+
+        UUID incident = confirm(low, manager);
+        mvc.perform(get(markers).session(officer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(assign(incident, officerId, manager).with(csrf())).andExpect(status().isOk());
+        mvc.perform(get(markers).session(officer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].total").value(1))
+                .andExpect(jsonPath("$[0].maxPriority").value("LOW"))
+                .andExpect(jsonPath("$[0].members[0].id").value(incident.toString()))
+                .andExpect(jsonPath("$[0].members[0].type").value("INCIDENT"))
+                .andExpect(jsonPath("$[0].members[0].responsibleOfficerId").value(officerId.toString()));
+        mvc.perform(get("/api/incidents/{id}", incident).session(officer)).andExpect(status().isOk());
+
+        jdbc.sql("UPDATE cameras SET zone_id = NULL, status = 'INACTIVE' WHERE id = :id")
+                .param("id", cameraId).update();
+        jdbc.sql("UPDATE incidents SET max_priority = 'MEDIUM' WHERE id = :id").param("id", incident).update();
+        mvc.perform(post(ALERTS + "/{id}/discard", high).session(manager).with(csrf()))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(markers).session(manager))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].total").value(1))
+                .andExpect(jsonPath("$[0].maxPriority").value("MEDIUM"))
+                .andExpect(jsonPath("$[0].members[0].zoneId").value(zoneId.toString()));
+        mvc.perform(exceptionalClosure(incident, login(UserRole.GLOBAL_ADMIN), "Situation controlled").with(csrf()))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(markers).session(manager))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].cameraId").value(otherCameraId.toString()));
     }
 
     @Test
@@ -839,6 +939,7 @@ class AlertReviewControllerIntegrationTest {
         MockHttpSession outsider = login(UserRole.FIELD_OFFICER);
         UUID incident = incidentWithPendingRequest(admin);
         String report = "/api/incidents/{id}/report";
+        String summary = "/api/dashboard/summary";
         String payload = """
                 {"content":"Area checked by patrol"}
                 """;
@@ -846,8 +947,25 @@ class AlertReviewControllerIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content(payload))
                 .andExpect(status().isConflict());
 
+        UUID reportedAlert = alerts.getLast();
+        pending(true);
+        mvc.perform(get(summary)).andExpect(status().isUnauthorized());
+        mvc.perform(get(summary).session(outsider)).andExpect(status().isForbidden());
+        mvc.perform(get(summary).session(manager))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.pendingAlerts").value(1))
+                .andExpect(jsonPath("$.activeIncidents").value(1))
+                .andExpect(jsonPath("$.pendingHumanReports").value(0));
+
         mvc.perform(approval(incident, pendingRequestId(incident), manager).with(csrf()))
                 .andExpect(status().isNoContent());
+        mvc.perform(get(summary).session(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.pendingAlerts").value(1))
+                .andExpect(jsonPath("$.activeIncidents").value(0))
+                .andExpect(jsonPath("$.pendingHumanReports").value(1))
+                .andExpect(jsonPath("$.pendingReports[0].incidentId").value(incident.toString()));
         mvc.perform(get(report, incident).session(manager))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"));
         mvc.perform(get(report, incident).session(outsider)).andExpect(status().isNotFound());
@@ -867,9 +985,13 @@ class AlertReviewControllerIntegrationTest {
                                 {"content":"Different text"}
                                 """))
                 .andExpect(status().isConflict());
+        mvc.perform(get(summary).session(manager))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.pendingHumanReports").value(0))
+                .andExpect(jsonPath("$.pendingReports.length()").value(0));
         mvc.perform(get(report, incident).session(admin))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.alertId").value(alerts.getLast().toString()))
+                .andExpect(jsonPath("$.alertId").value(reportedAlert.toString()))
                 .andExpect(jsonPath("$.content").value("Area checked by patrol"));
         mvc.perform(get("/api/incidents/{id}", incident).session(manager))
                 .andExpect(status().isOk())
