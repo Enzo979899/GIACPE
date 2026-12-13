@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.UUID;
 
 public record CaseHistory(UUID alertId, UUID incidentId, UUID cameraId, UUID zoneId,
-                          Alert.Priority maxPriority, List<Entry> entries) {
+                          Alert.Priority maxPriority, Instant archivedAt, List<Entry> entries) {
 
     public enum Source {
         DETECTION, ALERT_HISTORY, AUDIT, DETECTION_COMMUNICATION

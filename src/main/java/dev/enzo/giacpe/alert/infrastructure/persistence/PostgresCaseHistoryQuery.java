@@ -80,12 +80,13 @@ public class PostgresCaseHistoryQuery implements CaseHistoryQuery {
                     details == null ? Map.of() : json.readValue(details, DETAILS));
         }).list();
         return jdbc.sql("""
-                SELECT i.id AS incident_id, a.camera_id, a.zone_id, a.max_priority
+                SELECT i.id AS incident_id, a.camera_id, a.zone_id, a.max_priority, a.archived_at
                 FROM alerts a LEFT JOIN incidents i ON i.alert_id = a.id
                 WHERE a.id = :alertId
                 """).param("alertId", alertId).query((row, index) -> new CaseHistory(alertId,
                 row.getObject("incident_id", UUID.class), row.getObject("camera_id", UUID.class),
-                row.getObject("zone_id", UUID.class), Alert.Priority.valueOf(row.getString("max_priority")), entries)).single();
+                row.getObject("zone_id", UUID.class), Alert.Priority.valueOf(row.getString("max_priority")),
+                instant(row.getObject("archived_at", OffsetDateTime.class)), entries)).single();
     }
 
     private static Instant instant(OffsetDateTime dateTime) {
