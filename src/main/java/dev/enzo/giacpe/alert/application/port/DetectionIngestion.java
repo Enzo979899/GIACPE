@@ -2,12 +2,22 @@ package dev.enzo.giacpe.alert.application.port;
 
 import dev.enzo.giacpe.alert.application.port.DetectionEventRepository.AcceptedEvent;
 import dev.enzo.giacpe.alert.domain.model.DetectionEvent;
+import dev.enzo.giacpe.alert.domain.model.InitialEvidence.Failure;
 
 import java.util.UUID;
 
 public interface DetectionIngestion {
 
-    Receipt ingest(DetectionEvent event, UUID authorizedCameraId);
+    default Receipt ingest(DetectionEvent event, UUID authorizedCameraId) {
+        return ingest(event, authorizedCameraId, null);
+    }
+
+    Receipt ingest(DetectionEvent event, UUID authorizedCameraId, Capture capture);
+
+    sealed interface Capture {
+        record Image(String mediaType, byte[] bytes) implements Capture {}
+        record Failed(Failure reason) implements Capture {}
+    }
 
     record Receipt(AcceptedEvent accepted, boolean replay) {}
 
