@@ -1,7 +1,7 @@
 package dev.enzo.giacpe.integration;
 
-import dev.enzo.giacpe.alert.application.port.IncidentAssignmentRepository;
-import dev.enzo.giacpe.alert.application.port.ResolutionRequestRepository;
+import dev.enzo.giacpe.alert.incident.assignment.application.port.IncidentAssignmentRepository;
+import dev.enzo.giacpe.alert.incident.resolution.application.port.ResolutionRequestRepository;
 import dev.enzo.giacpe.identity.application.FieldOfficerAccessRemoved;
 import dev.enzo.giacpe.notification.application.NotificationEvent;
 import dev.enzo.giacpe.notification.application.NotificationEvent.Reference;

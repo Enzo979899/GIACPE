@@ -1,6 +1,6 @@
 package dev.enzo.giacpe.integration;
 
-import dev.enzo.giacpe.alert.application.port.ActiveCentralOperatorLookup;
+import dev.enzo.giacpe.alert.access.port.ActiveCentralOperatorLookup;
 import dev.enzo.giacpe.identity.application.ActiveCentralOperatorLookupService;
 import org.springframework.stereotype.Component;
 

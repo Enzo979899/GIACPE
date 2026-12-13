@@ -1,6 +1,6 @@
 package dev.enzo.giacpe.integration;
 
-import dev.enzo.giacpe.alert.application.DetectionTrackingService;
+import dev.enzo.giacpe.alert.detection.tracking.application.DetectionTrackingService;
 import dev.enzo.giacpe.facility.application.port.ActiveCameraTracking;
 import org.springframework.stereotype.Component;
 

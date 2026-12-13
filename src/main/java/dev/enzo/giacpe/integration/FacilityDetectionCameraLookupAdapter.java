@@ -1,6 +1,6 @@
 package dev.enzo.giacpe.integration;
 
-import dev.enzo.giacpe.alert.application.port.DetectionCameraLookup;
+import dev.enzo.giacpe.alert.detection.application.port.DetectionCameraLookup;
 import dev.enzo.giacpe.facility.application.port.CameraRepository;
 import dev.enzo.giacpe.facility.domain.model.CameraStatus;
 import org.springframework.stereotype.Component;

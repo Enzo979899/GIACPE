@@ -1,11 +1,11 @@
 package dev.enzo.giacpe.integration;
 
-import dev.enzo.giacpe.alert.application.port.DetectionCommunicationRepository.AffectedTracking;
-import dev.enzo.giacpe.alert.application.port.DetectionCommunicationRepository.Outage;
-import dev.enzo.giacpe.alert.application.port.DetectionIngestionNotifier;
-import dev.enzo.giacpe.alert.application.port.DetectionInterruptionNotifier;
+import dev.enzo.giacpe.alert.detection.communication.application.port.DetectionCommunicationRepository.AffectedTracking;
+import dev.enzo.giacpe.alert.detection.communication.application.port.DetectionCommunicationRepository.Outage;
+import dev.enzo.giacpe.alert.detection.ingestion.application.port.DetectionIngestionNotifier;
+import dev.enzo.giacpe.alert.detection.communication.application.port.DetectionInterruptionNotifier;
 import dev.enzo.giacpe.alert.domain.model.Alert;
-import dev.enzo.giacpe.alert.domain.model.Incident;
+import dev.enzo.giacpe.alert.incident.domain.model.Incident;
 import dev.enzo.giacpe.notification.application.NotificationEvent;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
