@@ -48,7 +48,7 @@ class DetectionIngestionController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .header(HttpHeaders.WWW_AUTHENTICATE, "Bearer").build();
         }
-        var receipt = ingestion.ingest(request.toEvent(), cameraId.get());
+        var receipt = ingestion.ingest(request.toEvent(), cameraId.get(), InitialCaptureRequest.parse(request.initialCapture()));
         var accepted = receipt.accepted();
         var event = accepted.event();
         return ResponseEntity.status(receipt.replay() ? HttpStatus.OK : HttpStatus.CREATED)
@@ -66,7 +66,7 @@ class DetectionIngestionController {
 
     record EventRequest(UUID eventId, UUID situationId, String kind, JsonNode sequence,
                         UUID cameraId, UUID zoneId, JsonNode detectionType, String priority, JsonNode detectedAt,
-                        JsonNode endReason, JsonNode recovered) {
+                        JsonNode endReason, JsonNode recovered, JsonNode initialCapture) {
 
         DetectionEvent toEvent() {
             if (sequence == null || !sequence.isIntegralNumber() || !sequence.canConvertToLong()) {
