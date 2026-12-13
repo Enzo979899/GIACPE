@@ -25,8 +25,8 @@ final class TransactionalDetectionUseCases implements DetectionIngestion, Detect
     }
 
     @Override
-    public Receipt ingest(DetectionEvent event, UUID authorizedCameraId) {
-        return transactions.execute(status -> ingestion.ingest(event, authorizedCameraId));
+    public Receipt ingest(DetectionEvent event, UUID authorizedCameraId, Capture capture) {
+        return transactions.execute(status -> ingestion.ingest(event, authorizedCameraId, capture));
     }
 
     @Override
