@@ -9,7 +9,7 @@ import java.util.UUID;
 
 @Component
 public class IdentityAdministratorLookupAdapter implements ActiveAdministratorLookup,
-        dev.enzo.giacpe.alert.application.port.ActiveGlobalAdministratorLookup {
+        dev.enzo.giacpe.alert.access.port.ActiveGlobalAdministratorLookup {
 
     private final ActiveGlobalAdministratorLookup administrators;
 

@@ -1,6 +1,6 @@
 package dev.enzo.giacpe.integration;
 
-import dev.enzo.giacpe.alert.application.port.FieldOfficerLookup;
+import dev.enzo.giacpe.alert.access.port.FieldOfficerLookup;
 import dev.enzo.giacpe.identity.application.ActiveFieldOfficerLookupService;
 import org.springframework.stereotype.Component;
 
