@@ -5,6 +5,7 @@ import dev.enzo.giacpe.alert.review.application.port.AlertReviewRepository;
 import dev.enzo.giacpe.alert.detection.ingestion.application.port.DetectionEventRepository;
 import dev.enzo.giacpe.alert.detection.ingestion.application.port.DetectionEventRepository.AcceptedEvent;
 import dev.enzo.giacpe.alert.detection.ingestion.application.port.DetectionIngestion.Capture;
+import dev.enzo.giacpe.alert.evidence.application.port.CaptureRecorder;
 import dev.enzo.giacpe.alert.evidence.application.port.EvidenceMediaStore;
 import dev.enzo.giacpe.alert.evidence.application.port.EvidenceRepository;
 import dev.enzo.giacpe.alert.evidence.domain.model.DetectionEvidence;
@@ -22,7 +23,7 @@ import static dev.enzo.giacpe.alert.detection.ingestion.domain.model.DetectionEv
 import static dev.enzo.giacpe.shared.application.ApplicationException.Kind.*;
 
 @Service
-public class EvidenceWriteService {
+public class EvidenceWriteService implements CaptureRecorder {
 
     private final EvidenceRepository evidence;
     private final EvidenceMediaStore media;
@@ -40,6 +41,7 @@ public class EvidenceWriteService {
         this.operators = operators;
     }
 
+    @Override
     public boolean record(AcceptedEvent accepted, Type type, Capture capture) {
         UUID id = UUID.randomUUID();
         Failure failure = switch (capture) {
