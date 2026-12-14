@@ -1,5 +1,6 @@
 package dev.enzo.giacpe.identity.infrastructure.bootstrap;
 
+import dev.enzo.giacpe.identity.application.PasswordPolicy;
 import dev.enzo.giacpe.identity.domain.model.ActivationStatus;
 import dev.enzo.giacpe.identity.domain.model.User;
 import dev.enzo.giacpe.identity.domain.model.UserRole;
@@ -43,6 +44,7 @@ public class InitialAdminBootstrapService {
             );
         }
 
+        PasswordPolicy.validate(password);
         Instant now = Instant.now();
 
         User admin = new User(

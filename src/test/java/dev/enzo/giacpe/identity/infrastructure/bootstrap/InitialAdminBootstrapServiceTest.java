@@ -4,6 +4,7 @@ import dev.enzo.giacpe.identity.domain.model.ActivationStatus;
 import dev.enzo.giacpe.identity.domain.model.User;
 import dev.enzo.giacpe.identity.domain.model.UserRole;
 import dev.enzo.giacpe.identity.domain.repository.UserRepository;
+import dev.enzo.giacpe.shared.application.ApplicationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -75,6 +76,16 @@ class InitialAdminBootstrapServiceTest {
         verify(passwordEncoder).encode(password);
     }
 
+
+    @Test
+    void shouldRejectInvalidPasswordBeforeEncodingOrSaving() {
+        var failure = assertThrows(ApplicationException.class, () ->
+                bootstrapService.createInitialAdmin("Initial Admin", "admin@example.com", "short"));
+
+        assertEquals(ApplicationException.Kind.INVALID_INPUT, failure.kind());
+        verifyNoInteractions(passwordEncoder);
+        verify(userRepository, never()).save(any(User.class));
+    }
 
     @Test
     void shouldRejectBootstrapWhenGlobalAdminAlreadyExists() {
