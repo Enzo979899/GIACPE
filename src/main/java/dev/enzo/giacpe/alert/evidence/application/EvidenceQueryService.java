@@ -1,7 +1,7 @@
 package dev.enzo.giacpe.alert.evidence.application;
 
 import dev.enzo.giacpe.alert.review.application.AlertReviewService;
-import dev.enzo.giacpe.alert.incident.application.IncidentQueryService;
+import dev.enzo.giacpe.alert.incident.application.port.AuthorizedIncidentAlertLookup;
 import dev.enzo.giacpe.alert.evidence.application.port.EvidenceMediaStore;
 import dev.enzo.giacpe.alert.evidence.application.port.EvidenceRepository;
 import dev.enzo.giacpe.alert.evidence.domain.model.DetectionEvidence;
@@ -19,11 +19,11 @@ import static dev.enzo.giacpe.shared.application.ApplicationException.Kind.NOT_F
 public class EvidenceQueryService {
 
     private final AlertReviewService alerts;
-    private final IncidentQueryService incidents;
+    private final AuthorizedIncidentAlertLookup incidents;
     private final EvidenceRepository evidence;
     private final EvidenceMediaStore media;
 
-    public EvidenceQueryService(AlertReviewService alerts, IncidentQueryService incidents,
+    public EvidenceQueryService(AlertReviewService alerts, AuthorizedIncidentAlertLookup incidents,
                                 EvidenceRepository evidence, EvidenceMediaStore media) {
         this.alerts = alerts;
         this.incidents = incidents;
@@ -42,11 +42,11 @@ public class EvidenceQueryService {
     }
 
     public List<DetectionEvidence> forIncident(UUID incidentId) {
-        return evidence.findByAlert(incidents.detail(incidentId).incident().alertId());
+        return evidence.findByAlert(incidents.alertIdForIncident(incidentId));
     }
 
     public Content incidentContent(UUID incidentId, UUID evidenceId) {
-        return content(incidents.detail(incidentId).incident().alertId(), evidenceId);
+        return content(incidents.alertIdForIncident(incidentId), evidenceId);
     }
 
     private Content content(UUID alertId, UUID evidenceId) {

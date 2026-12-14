@@ -1,6 +1,6 @@
 package dev.enzo.giacpe.alert.casehistory.application;
 
-import dev.enzo.giacpe.alert.incident.application.IncidentQueryService;
+import dev.enzo.giacpe.alert.incident.application.port.AuthorizedIncidentAlertLookup;
 import dev.enzo.giacpe.alert.access.port.ActiveCentralOperatorLookup;
 import dev.enzo.giacpe.alert.review.application.port.AlertReviewRepository;
 import dev.enzo.giacpe.alert.casehistory.application.port.CaseHistoryQuery;
@@ -21,11 +21,11 @@ public class CaseHistoryService {
 
     private final AlertReviewRepository alerts;
     private final ActiveCentralOperatorLookup operators;
-    private final IncidentQueryService incidents;
+    private final AuthorizedIncidentAlertLookup incidents;
     private final CaseHistoryQuery history;
 
     public CaseHistoryService(AlertReviewRepository alerts, ActiveCentralOperatorLookup operators,
-                              IncidentQueryService incidents, CaseHistoryQuery history) {
+                              AuthorizedIncidentAlertLookup incidents, CaseHistoryQuery history) {
         this.alerts = alerts;
         this.operators = operators;
         this.incidents = incidents;
@@ -41,6 +41,6 @@ public class CaseHistoryService {
     }
 
     public CaseHistory forIncident(UUID incidentId) {
-        return history.findByAlert(incidents.detail(incidentId).incident().alertId());
+        return history.findByAlert(incidents.alertIdForIncident(incidentId));
     }
 }

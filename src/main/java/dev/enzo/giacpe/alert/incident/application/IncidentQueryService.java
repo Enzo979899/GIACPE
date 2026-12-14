@@ -2,6 +2,7 @@ package dev.enzo.giacpe.alert.incident.application;
 
 import dev.enzo.giacpe.alert.access.port.ActiveCentralOperatorLookup;
 import dev.enzo.giacpe.alert.access.port.FieldOfficerLookup;
+import dev.enzo.giacpe.alert.incident.application.port.AuthorizedIncidentAlertLookup;
 import dev.enzo.giacpe.alert.incident.application.port.IncidentQuery;
 import dev.enzo.giacpe.alert.incident.application.port.IncidentQuery.View;
 import dev.enzo.giacpe.shared.application.ApplicationException;
@@ -19,7 +20,7 @@ import static dev.enzo.giacpe.shared.application.ApplicationException.Kind.NOT_F
 @Service
 @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER', 'FIELD_OFFICER')")
 @Transactional(readOnly = true)
-public class IncidentQueryService {
+public class IncidentQueryService implements AuthorizedIncidentAlertLookup {
 
     private final IncidentQuery incidents;
     private final ActiveCentralOperatorLookup operators;
@@ -39,6 +40,11 @@ public class IncidentQueryService {
     public View detail(UUID incidentId) {
         return incidents.find(incidentId, officerScope())
                 .orElseThrow(() -> new ApplicationException(NOT_FOUND, "Incident not found"));
+    }
+
+    @Override
+    public UUID alertIdForIncident(UUID incidentId) {
+        return detail(incidentId).incident().alertId();
     }
 
     private Optional<UUID> officerScope() {

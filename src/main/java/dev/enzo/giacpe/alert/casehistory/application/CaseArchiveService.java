@@ -1,6 +1,6 @@
 package dev.enzo.giacpe.alert.casehistory.application;
 
-import dev.enzo.giacpe.alert.incident.application.IncidentQueryService;
+import dev.enzo.giacpe.alert.incident.application.port.AuthorizedIncidentAlertLookup;
 import dev.enzo.giacpe.alert.access.port.ActiveGlobalAdministratorLookup;
 import dev.enzo.giacpe.alert.review.application.port.AlertReviewRepository;
 import dev.enzo.giacpe.alert.casehistory.application.port.CaseArchiveRepository;
@@ -21,11 +21,11 @@ public class CaseArchiveService {
 
     private final ActiveGlobalAdministratorLookup administrators;
     private final AlertReviewRepository alerts;
-    private final IncidentQueryService incidents;
+    private final AuthorizedIncidentAlertLookup incidents;
     private final CaseArchiveRepository archives;
 
     public CaseArchiveService(ActiveGlobalAdministratorLookup administrators, AlertReviewRepository alerts,
-                              IncidentQueryService incidents, CaseArchiveRepository archives) {
+                              AuthorizedIncidentAlertLookup incidents, CaseArchiveRepository archives) {
         this.administrators = administrators;
         this.alerts = alerts;
         this.incidents = incidents;
@@ -38,7 +38,7 @@ public class CaseArchiveService {
 
     public void archiveIncident(UUID incidentId) {
         UUID actorId = administratorId();
-        archive(incidents.detail(incidentId).incident().alertId(), actorId);
+        archive(incidents.alertIdForIncident(incidentId), actorId);
     }
 
     private UUID administratorId() {
