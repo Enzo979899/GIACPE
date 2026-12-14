@@ -1,11 +1,12 @@
 package dev.enzo.giacpe.alert.detection.tracking.application;
 
 import dev.enzo.giacpe.alert.detection.tracking.application.port.DetectionTrackingRepository;
+import dev.enzo.giacpe.alert.detection.tracking.application.port.TrackingEndRequester;
 
 import java.util.List;
 import java.util.UUID;
 
-public class DetectionTrackingService {
+public class DetectionTrackingService implements TrackingEndRequester {
 
     private final DetectionTrackingRepository tracking;
 
@@ -17,6 +18,7 @@ public class DetectionTrackingService {
         return tracking.hasActiveTracking(cameraId);
     }
 
+    @Override
     public void requestEndAfterResolution(UUID incidentId, UUID alertId) {
         tracking.requestEndForActiveTracking(incidentId, alertId);
     }

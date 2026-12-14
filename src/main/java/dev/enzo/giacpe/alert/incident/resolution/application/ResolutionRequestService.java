@@ -1,6 +1,6 @@
 package dev.enzo.giacpe.alert.incident.resolution.application;
 
-import dev.enzo.giacpe.alert.detection.tracking.application.DetectionTrackingService;
+import dev.enzo.giacpe.alert.detection.tracking.application.port.TrackingEndRequester;
 import dev.enzo.giacpe.alert.access.port.ActiveCentralOperatorLookup;
 import dev.enzo.giacpe.alert.access.port.ActiveGlobalAdministratorLookup;
 import dev.enzo.giacpe.alert.access.port.FieldOfficerLookup;
@@ -33,12 +33,12 @@ public class ResolutionRequestService {
     private final FieldOfficerLookup officers;
     private final ActiveCentralOperatorLookup operators;
     private final ApplicationEventPublisher publisher;
-    private final DetectionTrackingService tracking;
+    private final TrackingEndRequester tracking;
 
     public ResolutionRequestService(IncidentResolutionRepository incidents, ResolutionRequestRepository requests,
                                     ActiveGlobalAdministratorLookup administrators, FieldOfficerLookup officers,
                                     ActiveCentralOperatorLookup operators, ApplicationEventPublisher publisher,
-                                    DetectionTrackingService tracking) {
+                                    TrackingEndRequester tracking) {
         this.incidents = incidents;
         this.requests = requests;
         this.administrators = administrators;
