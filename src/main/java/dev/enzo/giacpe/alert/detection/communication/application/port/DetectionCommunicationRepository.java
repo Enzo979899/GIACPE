@@ -1,5 +1,7 @@
 package dev.enzo.giacpe.alert.detection.communication.application.port;
 
+import dev.enzo.giacpe.alert.detection.communication.application.port.IngestionCommunication.Connection;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -18,12 +20,6 @@ public interface DetectionCommunicationRepository {
     Optional<Instant> findInterruption(UUID situationId);
 
     List<AffectedTracking> recordInterruption(Outage outage);
-
-    record Connection(Instant deadline, Instant lastInterruptionAt) {
-        public boolean isLiveAt(Instant now) {
-            return deadline != null && deadline.isAfter(now);
-        }
-    }
 
     record Outage(UUID id, UUID cameraId, Instant occurredAt, String cause) {}
 

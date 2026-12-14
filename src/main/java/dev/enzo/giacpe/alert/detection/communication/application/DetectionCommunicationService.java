@@ -3,9 +3,10 @@ package dev.enzo.giacpe.alert.detection.communication.application;
 import dev.enzo.giacpe.alert.detection.application.port.DetectionCameraLookup;
 import dev.enzo.giacpe.alert.detection.communication.application.port.DetectionCommunication;
 import dev.enzo.giacpe.alert.detection.communication.application.port.DetectionCommunicationRepository;
-import dev.enzo.giacpe.alert.detection.communication.application.port.DetectionCommunicationRepository.Connection;
 import dev.enzo.giacpe.alert.detection.communication.application.port.DetectionCommunicationRepository.Outage;
 import dev.enzo.giacpe.alert.detection.communication.application.port.DetectionInterruptionNotifier;
+import dev.enzo.giacpe.alert.detection.communication.application.port.IngestionCommunication;
+import dev.enzo.giacpe.alert.detection.communication.application.port.IngestionCommunication.Connection;
 import dev.enzo.giacpe.shared.application.ApplicationException;
 
 import java.time.Clock;
@@ -14,11 +15,12 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 import static dev.enzo.giacpe.shared.application.ApplicationException.Kind.*;
 
-public class DetectionCommunicationService implements DetectionCommunication {
+public class DetectionCommunicationService implements DetectionCommunication, IngestionCommunication {
 
     private final DetectionCommunicationRepository repository;
     private final DetectionCameraLookup cameras;
@@ -71,6 +73,17 @@ public class DetectionCommunicationService implements DetectionCommunication {
         interrupt(new Outage(failureId, cameraId, cutoff, cause));
     }
 
+    @Override
+    public Optional<Connection> findConnection(UUID cameraId) {
+        return repository.findConnection(cameraId);
+    }
+
+    @Override
+    public Optional<Instant> findInterruption(UUID situationId) {
+        return repository.findInterruption(situationId);
+    }
+
+    @Override
     public void startMonitoring(UUID cameraId, Instant receivedAt) {
         repository.saveConnection(cameraId, new Connection(receivedAt.plus(timeout), null));
     }

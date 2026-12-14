@@ -3,7 +3,7 @@ package dev.enzo.giacpe.alert.detection.infrastructure;
 import dev.enzo.giacpe.alert.detection.communication.application.DetectionCommunicationService;
 import dev.enzo.giacpe.alert.detection.ingestion.application.DetectionIngestionService;
 import dev.enzo.giacpe.alert.detection.tracking.application.DetectionTrackingService;
-import dev.enzo.giacpe.alert.evidence.application.EvidenceWriteService;
+import dev.enzo.giacpe.alert.evidence.application.port.CaptureRecorder;
 import dev.enzo.giacpe.alert.review.application.port.AlertReviewRepository;
 import dev.enzo.giacpe.alert.detection.application.port.DetectionCameraLookup;
 import dev.enzo.giacpe.alert.detection.communication.application.port.DetectionCommunicationRepository;
@@ -33,11 +33,11 @@ class DetectionCommunicationConfiguration {
     TransactionalDetectionUseCases detectionUseCases(DetectionEventRepository events, DetectionCameraLookup cameras,
             AlertReviewRepository alerts, DetectionCommunicationRepository repository,
             DetectionIngestionNotifier ingestionNotifier, DetectionInterruptionNotifier interruptionNotifier,
-            EvidenceWriteService evidence, PlatformTransactionManager transactions,
+            CaptureRecorder evidence, PlatformTransactionManager transactions,
             @Value("${giacpe.detection-communication.timeout:30s}") Duration timeout) {
         var clock = Clock.systemUTC();
         var communication = new DetectionCommunicationService(repository, cameras, interruptionNotifier, clock, timeout);
-        var ingestion = new DetectionIngestionService(events, cameras, alerts, repository, communication,
+        var ingestion = new DetectionIngestionService(events, cameras, alerts, communication,
                 ingestionNotifier, clock, evidence);
         return new TransactionalDetectionUseCases(ingestion, communication, transactions);
     }

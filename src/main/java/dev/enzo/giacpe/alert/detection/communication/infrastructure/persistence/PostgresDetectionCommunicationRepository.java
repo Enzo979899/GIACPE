@@ -1,6 +1,7 @@
 package dev.enzo.giacpe.alert.detection.communication.infrastructure.persistence;
 
 import dev.enzo.giacpe.alert.detection.communication.application.port.DetectionCommunicationRepository;
+import dev.enzo.giacpe.alert.detection.communication.application.port.IngestionCommunication.Connection;
 import dev.enzo.giacpe.shared.application.ApplicationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;

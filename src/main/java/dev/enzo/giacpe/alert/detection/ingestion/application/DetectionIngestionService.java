@@ -1,10 +1,9 @@
 package dev.enzo.giacpe.alert.detection.ingestion.application;
 
-import dev.enzo.giacpe.alert.detection.communication.application.DetectionCommunicationService;
-import dev.enzo.giacpe.alert.evidence.application.EvidenceWriteService;
+import dev.enzo.giacpe.alert.detection.communication.application.port.IngestionCommunication;
+import dev.enzo.giacpe.alert.evidence.application.port.CaptureRecorder;
 import dev.enzo.giacpe.alert.review.application.port.AlertReviewRepository;
 import dev.enzo.giacpe.alert.detection.application.port.DetectionCameraLookup;
-import dev.enzo.giacpe.alert.detection.communication.application.port.DetectionCommunicationRepository;
 import dev.enzo.giacpe.alert.detection.ingestion.application.port.DetectionEventRepository;
 import dev.enzo.giacpe.alert.detection.ingestion.application.port.DetectionEventRepository.AcceptedEvent;
 import dev.enzo.giacpe.alert.detection.ingestion.application.port.DetectionIngestion;
@@ -33,21 +32,19 @@ public class DetectionIngestionService implements DetectionIngestion {
     private final DetectionCameraLookup cameras;
 
     private final AlertReviewRepository alerts;
-    private final DetectionCommunicationRepository communication;
-    private final DetectionCommunicationService monitor;
+    private final IngestionCommunication communication;
     private final DetectionIngestionNotifier notifier;
     private final Clock clock;
-    private final EvidenceWriteService evidence;
+    private final CaptureRecorder evidence;
 
     public DetectionIngestionService(DetectionEventRepository events, DetectionCameraLookup cameras,
-                                     AlertReviewRepository alerts, DetectionCommunicationRepository communication,
-                                     DetectionCommunicationService monitor, DetectionIngestionNotifier notifier,
-                                     Clock clock, EvidenceWriteService evidence) {
+                                     AlertReviewRepository alerts, IngestionCommunication communication,
+                                     DetectionIngestionNotifier notifier,
+                                     Clock clock, CaptureRecorder evidence) {
         this.events = events;
         this.cameras = cameras;
         this.alerts = alerts;
         this.communication = communication;
-        this.monitor = monitor;
         this.notifier = notifier;
         this.clock = clock;
         this.evidence = evidence;
@@ -113,7 +110,7 @@ public class DetectionIngestionService implements DetectionIngestion {
                 .orElseThrow(() -> new ApplicationException(NOT_FOUND, "Camera not found")), capture)
                 : continueTracking(event, latest.get(), receivedAt, capture);
         if (connection.isEmpty() && camera.filter(DetectionCameraLookup.Origin::active).isPresent()) {
-            monitor.startMonitoring(event.cameraId(), receivedAt);
+            communication.startMonitoring(event.cameraId(), receivedAt);
         }
         return receipt;
     }
