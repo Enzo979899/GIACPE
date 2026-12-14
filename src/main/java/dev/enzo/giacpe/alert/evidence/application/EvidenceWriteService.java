@@ -2,10 +2,9 @@ package dev.enzo.giacpe.alert.evidence.application;
 
 import dev.enzo.giacpe.alert.access.port.ActiveCentralOperatorLookup;
 import dev.enzo.giacpe.alert.review.application.port.AlertReviewRepository;
-import dev.enzo.giacpe.alert.detection.ingestion.application.port.DetectionEventRepository;
-import dev.enzo.giacpe.alert.detection.ingestion.application.port.DetectionEventRepository.AcceptedEvent;
-import dev.enzo.giacpe.alert.detection.ingestion.application.port.DetectionIngestion.Capture;
 import dev.enzo.giacpe.alert.evidence.application.port.CaptureRecorder;
+import dev.enzo.giacpe.alert.evidence.application.port.EvidenceEventAccess;
+import dev.enzo.giacpe.alert.evidence.application.port.EvidenceEventAccess.Kind;
 import dev.enzo.giacpe.alert.evidence.application.port.EvidenceMediaStore;
 import dev.enzo.giacpe.alert.evidence.application.port.EvidenceRepository;
 import dev.enzo.giacpe.alert.evidence.domain.model.DetectionEvidence;
@@ -19,7 +18,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Arrays;
 import java.util.UUID;
 
-import static dev.enzo.giacpe.alert.detection.ingestion.domain.model.DetectionEvent.Kind.*;
 import static dev.enzo.giacpe.shared.application.ApplicationException.Kind.*;
 
 @Service
@@ -27,12 +25,12 @@ public class EvidenceWriteService implements CaptureRecorder {
 
     private final EvidenceRepository evidence;
     private final EvidenceMediaStore media;
-    private final DetectionEventRepository events;
+    private final EvidenceEventAccess events;
     private final AlertReviewRepository alerts;
     private final ActiveCentralOperatorLookup operators;
 
     public EvidenceWriteService(EvidenceRepository evidence, EvidenceMediaStore media,
-                                DetectionEventRepository events, AlertReviewRepository alerts,
+                                EvidenceEventAccess events, AlertReviewRepository alerts,
                                 ActiveCentralOperatorLookup operators) {
         this.evidence = evidence;
         this.media = media;
@@ -42,38 +40,37 @@ public class EvidenceWriteService implements CaptureRecorder {
     }
 
     @Override
-    public boolean record(AcceptedEvent accepted, Type type, Capture capture) {
+    public boolean record(EvidenceOrigin origin, Type type, Capture capture) {
         UUID id = UUID.randomUUID();
         Failure failure = switch (capture) {
             case null -> Failure.NOT_PROVIDED;
             case Capture.Failed failed -> failed.reason();
-            case Capture.Image image -> media.store(id, accepted.event().eventId(), image.bytes())
+            case Capture.Image image -> media.store(id, origin.eventId(), image.bytes())
                     ? null : Failure.STORAGE_FAILED;
         };
         var image = failure == null ? (Capture.Image) capture : null;
-        save(accepted, id, type, image == null ? null : image.mediaType(),
+        save(origin, id, type, image == null ? null : image.mediaType(),
                 image == null ? null : image.bytes().length, failure);
         return failure == null;
     }
 
     @Transactional
     public Delivery deliver(UUID cameraId, UUID eventId, Type type, String mediaType, byte[] bytes) {
-        var accepted = events.findByEventId(eventId)
+        var event = events.findByEventId(eventId)
                 .orElseThrow(() -> new ApplicationException(NOT_FOUND, "Detection event not found"));
-        var event = accepted.event();
-        if (!event.cameraId().equals(cameraId)) {
+        if (!event.origin().cameraId().equals(cameraId)) {
             throw new ApplicationException(FORBIDDEN, "The producer is not authorized for this camera");
         }
         boolean compatible = switch (type) {
-            case INITIAL_CAPTURE -> event.kind() == INICIO;
-            case UPDATE_CAPTURE -> event.kind() == ACTUALIZACION;
-            case SELECTED_CLIP -> event.kind() != FIN_SEGUIMIENTO;
+            case INITIAL_CAPTURE -> event.kind() == Kind.START;
+            case UPDATE_CAPTURE -> event.kind() == Kind.UPDATE;
+            case SELECTED_CLIP -> event.kind() != Kind.END;
         };
         if (!compatible) {
             throw new ApplicationException(INVALID_INPUT, "Evidence type does not match the original event");
         }
 
-        lockAlert(accepted.alertId());
+        lockAlert(event.alertId());
         var previous = evidence.findByEventAndType(eventId, type);
         if (previous.isPresent()) {
             var entry = previous.get();
@@ -93,8 +90,8 @@ public class EvidenceWriteService implements CaptureRecorder {
         if (!media.store(id, eventId, bytes)) {
             throw new IllegalStateException("Unable to store delivered evidence");
         }
-        save(accepted, id, type, mediaType, bytes.length, null);
-        events.markEvidenceAvailable(accepted.alertId());
+        save(event.origin(), id, type, mediaType, bytes.length, null);
+        events.markEvidenceAvailable(event.alertId());
         return new Delivery(id, false);
     }
 
@@ -120,10 +117,9 @@ public class EvidenceWriteService implements CaptureRecorder {
         media.delete(entry.id());
     }
 
-    private void save(AcceptedEvent accepted, UUID id, Type type, String mediaType, Integer size, Failure failure) {
-        var event = accepted.event();
-        evidence.save(new DetectionEvidence(id, event.eventId(), event.situationId(), event.cameraId(),
-                event.detectedAt(), type, mediaType, size, failure, null));
+    private void save(EvidenceOrigin origin, UUID id, Type type, String mediaType, Integer size, Failure failure) {
+        evidence.save(new DetectionEvidence(id, origin.eventId(), origin.situationId(), origin.cameraId(),
+                origin.detectedAt(), type, mediaType, size, failure, null));
     }
 
     private void lockAlert(UUID id) {
