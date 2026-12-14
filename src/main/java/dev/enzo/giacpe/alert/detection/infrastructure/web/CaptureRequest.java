@@ -1,6 +1,6 @@
 package dev.enzo.giacpe.alert.detection.infrastructure.web;
 
-import dev.enzo.giacpe.alert.detection.ingestion.application.port.DetectionIngestion.Capture;
+import dev.enzo.giacpe.alert.evidence.application.port.CaptureRecorder.Capture;
 import dev.enzo.giacpe.alert.evidence.domain.model.DetectionEvidence.Failure;
 import tools.jackson.databind.JsonNode;
 

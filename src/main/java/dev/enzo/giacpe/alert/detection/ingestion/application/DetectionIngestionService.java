@@ -1,7 +1,9 @@
 package dev.enzo.giacpe.alert.detection.ingestion.application;
 
 import dev.enzo.giacpe.alert.detection.communication.application.port.IngestionCommunication;
+import dev.enzo.giacpe.alert.evidence.application.EvidenceOrigin;
 import dev.enzo.giacpe.alert.evidence.application.port.CaptureRecorder;
+import dev.enzo.giacpe.alert.evidence.application.port.CaptureRecorder.Capture;
 import dev.enzo.giacpe.alert.review.application.port.AlertReviewRepository;
 import dev.enzo.giacpe.alert.detection.application.port.DetectionCameraLookup;
 import dev.enzo.giacpe.alert.detection.ingestion.application.port.DetectionEventRepository;
@@ -129,7 +131,7 @@ public class DetectionIngestionService implements DetectionIngestion {
                 event.detectionType(), priority, Alert.Status.PENDING, false);
         AcceptedEvent accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority, null);
         events.insertStart(accepted, alert, new Alert.HistoryEntry(receivedAt, "Detection tracking started"));
-        if (evidence.record(accepted, INITIAL_CAPTURE, capture)) {
+        if (evidence.record(evidenceOrigin(event), INITIAL_CAPTURE, capture)) {
             events.markEvidenceAvailable(alert.id());
             alert = new Alert(alert.id(), alert.cameraId(), alert.zoneId(), alert.detectedAt(),
                     alert.detectionType(), priority, alert.status(), true);
@@ -166,10 +168,14 @@ public class DetectionIngestionService implements DetectionIngestion {
 
         var accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority, previousMaxPriority);
         events.append(accepted, new Alert.HistoryEntry(receivedAt, description));
-        if (capture != null && evidence.record(accepted, UPDATE_CAPTURE, capture)) {
+        if (capture != null && evidence.record(evidenceOrigin(event), UPDATE_CAPTURE, capture)) {
             events.markEvidenceAvailable(alert.id());
         }
         return new Receipt(accepted, false);
+    }
+
+    private EvidenceOrigin evidenceOrigin(DetectionEvent event) {
+        return new EvidenceOrigin(event.eventId(), event.situationId(), event.cameraId(), event.detectedAt());
     }
 
     private void validate(DetectionEvent event) {

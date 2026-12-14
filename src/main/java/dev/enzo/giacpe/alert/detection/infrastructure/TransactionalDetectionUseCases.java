@@ -3,6 +3,7 @@ package dev.enzo.giacpe.alert.detection.infrastructure;
 import dev.enzo.giacpe.alert.detection.communication.application.port.DetectionCommunication;
 import dev.enzo.giacpe.alert.detection.ingestion.application.port.DetectionIngestion;
 import dev.enzo.giacpe.alert.detection.ingestion.domain.model.DetectionEvent;
+import dev.enzo.giacpe.alert.evidence.application.port.CaptureRecorder.Capture;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
