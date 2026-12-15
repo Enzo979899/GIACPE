@@ -922,6 +922,117 @@ class AlertReviewControllerIntegrationTest {
     }
 
     @Test
+    void archiveCandidatesFilterByDetectionDateCategoryStateAndPriority() throws Exception {
+        String candidates = "/api/cases/archive-candidates";
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        MockHttpSession manager = login(UserRole.MANAGER);
+        MockHttpSession officer = login(UserRole.FIELD_OFFICER);
+        UUID first = pending(true);
+        UUID last = pending(true);
+        UUID otherCategory = pending(true);
+        UUID otherPriority = pending(true);
+        pending(true);
+        confirm(pending(true), manager);
+        jdbc.sql("""
+                UPDATE alerts
+                SET detected_at = CASE WHEN id = :last THEN TIMESTAMPTZ '2026-04-02 08:00:00+00'
+                                       ELSE TIMESTAMPTZ '2026-04-01 08:00:00+00' END,
+                    detection_type = CASE WHEN id = :otherCategory THEN 'MOTION' ELSE 'SMOKE' END,
+                    max_priority = CASE WHEN id = :otherPriority THEN 'LOW' ELSE 'MEDIUM' END
+                WHERE id IN (:first, :last, :otherCategory, :otherPriority)
+                """).param("first", first).param("last", last).param("otherCategory", otherCategory)
+                .param("otherPriority", otherPriority).update();
+        for (UUID alert : List.of(first, last, otherCategory, otherPriority)) {
+            mvc.perform(post(ALERTS + "/{id}/discard", alert).session(manager).with(csrf()))
+                    .andExpect(status().isNoContent());
+        }
+
+        mvc.perform(get(candidates)).andExpect(status().isUnauthorized());
+        mvc.perform(get(candidates).session(manager)).andExpect(status().isForbidden());
+        mvc.perform(get(candidates).session(officer)).andExpect(status().isForbidden());
+        mvc.perform(get(candidates).session(admin))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.length()").value(4))
+                .andExpect(jsonPath("$[0].id").value(last.toString()));
+        mvc.perform(get(candidates).session(admin)
+                        .param("type", "ALERT").param("status", "DISCARDED")
+                        .param("detectionType", "SMOKE").param("priority", "MEDIUM")
+                        .param("from", "2026-04-01T08:00:00Z").param("to", "2026-04-02T08:00:00Z"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(first.toString()))
+                .andExpect(jsonPath("$[0].alertId").value(first.toString()))
+                .andExpect(jsonPath("$[0].detectedAt").value("2026-04-01T08:00:00Z"))
+                .andExpect(jsonPath("$[0].detectionType").value("SMOKE"))
+                .andExpect(jsonPath("$[0].maxPriority").value("MEDIUM"))
+                .andExpect(jsonPath("$[0].status").value("DISCARDED"))
+                .andExpect(jsonPath("$[0].archivedAt").doesNotExist());
+        mvc.perform(get(candidates).session(admin).param("status", "RESOLVED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get(candidates).session(admin).param("priority", "UNKNOWN"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(candidates).session(admin)
+                        .param("from", "2026-04-02T08:00:00Z").param("to", "2026-04-02T08:00:00Z"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void resolvedIncidentMovesFromCandidatesToScopedArchiveWithoutDuplicatingItsAlert() throws Exception {
+        String candidates = "/api/cases/archive-candidates";
+        String archived = "/api/cases/archived";
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        MockHttpSession manager = login(UserRole.MANAGER);
+        MockHttpSession officer = login(UserRole.FIELD_OFFICER);
+        UUID officerId = reviewers.getLast();
+        MockHttpSession outsider = login(UserRole.FIELD_OFFICER);
+        UUID origin = pending(true);
+        UUID discarded = pending(true);
+        jdbc.sql("""
+                UPDATE alerts SET detected_at = TIMESTAMPTZ '2026-04-01 09:00:00+00', detection_type = 'MOTION'
+                WHERE id = :id
+                """).param("id", origin).update();
+        UUID incident = confirm(origin, manager);
+        mvc.perform(assign(incident, officerId, manager).with(csrf())).andExpect(status().isOk());
+        mvc.perform(exceptionalClosure(incident, admin, "Situation controlled").with(csrf()))
+                .andExpect(status().isNoContent());
+
+        mvc.perform(get(candidates).session(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(incident.toString()))
+                .andExpect(jsonPath("$[0].alertId").value(origin.toString()))
+                .andExpect(jsonPath("$[0].type").value("INCIDENT"))
+                .andExpect(jsonPath("$[0].status").value("RESOLVED"));
+        mvc.perform(post("/api/incidents/{id}/archive", incident).session(admin).with(csrf()))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(candidates).session(admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(post(ALERTS + "/{id}/discard", discarded).session(admin).with(csrf()))
+                .andExpect(status().isNoContent());
+        mvc.perform(post(ALERTS + "/{id}/archive", discarded).session(admin).with(csrf()))
+                .andExpect(status().isNoContent());
+
+        mvc.perform(get(archived)).andExpect(status().isUnauthorized());
+        mvc.perform(get(archived).session(manager))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2));
+        mvc.perform(get(archived).session(manager).param("type", "ALERT"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(discarded.toString()));
+        mvc.perform(get(archived).session(officer)
+                        .param("type", "INCIDENT").param("status", "RESOLVED")
+                        .param("detectionType", "MOTION").param("priority", "HIGH")
+                        .param("from", "2026-04-01T09:00:00Z").param("to", "2026-04-02T00:00:00Z"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(incident.toString()))
+                .andExpect(jsonPath("$[0].archivedAt").isNotEmpty());
+        mvc.perform(get(archived).session(officer)).andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(get(archived).session(outsider))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
     void historyCombinesRecoveredDetectionsAndAuditedActionsAcrossTheLinkedCase() throws Exception {
         MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
         UUID adminId = reviewers.getLast();
