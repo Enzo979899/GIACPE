@@ -9,11 +9,9 @@ import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.PlanArchived;
 import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.PlanCreated;
 import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.PositionChanged;
 import dev.enzo.giacpe.facility.application.port.FloorPlanRepository;
-import dev.enzo.giacpe.facility.application.port.FloorPlanRepository.TargetStatus;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Floor;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Image;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Position;
-import dev.enzo.giacpe.facility.domain.model.FloorPlan.Target;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan;
 import dev.enzo.giacpe.shared.application.ApplicationException;
 import dev.enzo.giacpe.shared.application.ApplicationException.Kind;
@@ -59,7 +57,7 @@ public class FloorPlanService {
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PlanDetails plan(UUID id) {
-        return new PlanDetails(requirePlan(id), repository.positions(id, Target.CAMERA));
+        return new PlanDetails(requirePlan(id), repository.positions(id));
     }
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
@@ -97,7 +95,7 @@ public class FloorPlanService {
         if (floor.planId() != null && !planId.equals(floor.planId()) && !positionsReviewed) {
             throw conflict("Review the replacement plan positions before publishing");
         }
-        if (floor.enabled() && repository.hasActiveTargets(floor.planId(), Target.CAMERA)) {
+        if (floor.enabled() && repository.hasActiveCameras(floor.planId())) {
             throw conflict("The current plan has active cameras");
         }
         if (repository.conflictsOnPublish(planId, floorId)) {
@@ -145,34 +143,36 @@ public class FloorPlanService {
         repository.auditPlan(actorId, planId, new PlanArchived(plan.floorId()));
     }
 
-    public Position savePosition(UUID planId, Target target, Position position) {
+    public Position savePosition(UUID planId, Position position) {
         UUID actorId = lockAsAdministrator();
         FloorPlan plan = requirePlan(planId);
-        UUID targetId = position.targetId();
-        requireTarget(target, targetId);
-        if (plan.enabled() && repository.conflicts(planId, targetId, target)) {
-            throw conflict("The camera or zone is already positioned on another enabled plan");
+        UUID cameraId = position.targetId();
+        if (!repository.lockCamera(cameraId)) {
+            throw notFound("Camera");
         }
-        Position previous = repository.position(planId, target, targetId).orElse(null);
+        if (plan.enabled() && repository.conflicts(planId, cameraId)) {
+            throw conflict("The camera is already positioned on another enabled plan");
+        }
+        Position previous = repository.position(planId, cameraId).orElse(null);
         if (!samePosition(previous, position)) {
-            repository.savePosition(planId, target, position);
-            auditPosition(actorId, planId, target, targetId, previous, position);
+            repository.savePosition(planId, position);
+            auditPosition(actorId, planId, cameraId, previous, position);
         }
         return position;
     }
 
-    public void removePosition(UUID planId, Target target, UUID targetId) {
+    public void removePosition(UUID planId, UUID cameraId) {
         UUID actorId = lockAsAdministrator();
         FloorPlan plan = requirePlan(planId);
-        var previous = repository.position(planId, target, targetId);
+        var previous = repository.position(planId, cameraId);
         if (previous.isEmpty()) {
             return;
         }
-        if (plan.enabled() && (target == Target.CAMERA || requireTarget(target, targetId) == TargetStatus.ACTIVE)) {
-            throw conflict("Disable the plan before removing a camera or an active zone");
+        if (plan.enabled()) {
+            throw conflict("Disable the plan before removing a camera");
         }
-        repository.removePosition(planId, target, targetId);
-        auditPosition(actorId, planId, target, targetId, previous.get(), null);
+        repository.removePosition(planId, cameraId);
+        auditPosition(actorId, planId, cameraId, previous.get(), null);
     }
 
     private UUID lockAsAdministrator() {
@@ -189,14 +189,10 @@ public class FloorPlanService {
         return repository.plan(id).orElseThrow(() -> notFound("Plan"));
     }
 
-    private TargetStatus requireTarget(Target target, UUID id) {
-        return repository.lockTarget(id, target).orElseThrow(() -> notFound("Camera or zone"));
-    }
-
-    private void auditPosition(UUID actorId, UUID planId, Target target, UUID targetId,
+    private void auditPosition(UUID actorId, UUID planId, UUID cameraId,
                                Position previous, Position current) {
         repository.auditPlan(actorId, planId, new PositionChanged(
-                target, targetId, coordinates(previous), coordinates(current)));
+                "CAMERA", cameraId, coordinates(previous), coordinates(current)));
     }
 
     private static boolean samePosition(Position previous, Position requested) {

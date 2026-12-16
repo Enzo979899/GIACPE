@@ -14,7 +14,6 @@ import dev.enzo.giacpe.facility.domain.model.FloorPlan;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Floor;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Image;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Position;
-import dev.enzo.giacpe.facility.domain.model.FloorPlan.Target;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.json.JsonMapper;
@@ -121,50 +120,44 @@ public class PostgresFloorPlanRepositoryAdapter implements FloorPlanRepository {
     }
 
     @Override
-    public List<Position> positions(UUID planId, Target target) {
-        String column = targetColumn(target);
+    public List<Position> positions(UUID planId) {
         return jdbc.sql("""
-                SELECT p.%1$s AS target_id, p.x, p.y FROM floor_plan_positions p
-                JOIN %2$s t ON t.id = p.%1$s
-                WHERE p.plan_id = :planId %3$s ORDER BY p.%1$s
-                """.formatted(column, targetTable(target), target == Target.CAMERA ? "AND NOT t.archived" : "")).param("planId", planId).query(Position.class).list();
+                SELECT p.camera_id AS target_id, p.x, p.y FROM floor_plan_positions p
+                JOIN cameras c ON c.id = p.camera_id
+                WHERE p.plan_id = :planId AND NOT c.archived ORDER BY p.camera_id
+                """).param("planId", planId).query(Position.class).list();
     }
 
     @Override
-    public Optional<Position> position(UUID planId, Target target, UUID targetId) {
-        String sql = """
-                SELECT %1$s AS target_id, x, y FROM floor_plan_positions
-                WHERE plan_id = :planId AND %1$s = :targetId
-                """.formatted(targetColumn(target));
-        return jdbc.sql(sql).param("planId", planId).param("targetId", targetId)
-                .query(Position.class).optional();
+    public Optional<Position> position(UUID planId, UUID cameraId) {
+        return jdbc.sql("""
+                SELECT camera_id AS target_id, x, y FROM floor_plan_positions
+                WHERE plan_id = :planId AND camera_id = :cameraId
+                """).param("planId", planId).param("cameraId", cameraId).query(Position.class).optional();
     }
 
     @Override
-    public Optional<TargetStatus> lockTarget(UUID targetId, Target target) {
-        String activeRecord = target == Target.CAMERA ? " AND NOT archived" : "";
-        return jdbc.sql("SELECT status FROM " + targetTable(target) + " WHERE id = :id" + activeRecord + " FOR SHARE")
-                .param("id", targetId).query(String.class).optional().map(TargetStatus::valueOf);
+    public boolean lockCamera(UUID cameraId) {
+        return jdbc.sql("SELECT id FROM cameras WHERE id = :id AND NOT archived FOR SHARE")
+                .param("id", cameraId).query(UUID.class).optional().isPresent();
     }
 
     @Override
-    public boolean hasActiveTargets(UUID planId, Target target) {
-        String sql = """
-                SELECT t.status FROM %s t JOIN floor_plan_positions p ON p.%s = t.id
-                WHERE p.plan_id = :planId ORDER BY t.id FOR SHARE OF t
-                """.formatted(targetTable(target), targetColumn(target));
-        return jdbc.sql(sql).param("planId", planId).query(String.class).list().contains(TargetStatus.ACTIVE.name());
+    public boolean hasActiveCameras(UUID planId) {
+        return jdbc.sql("""
+                SELECT c.status FROM cameras c JOIN floor_plan_positions p ON p.camera_id = c.id
+                WHERE p.plan_id = :planId ORDER BY c.id FOR SHARE OF c
+                """).param("planId", planId).query(String.class).list().contains("ACTIVE");
     }
 
     @Override
-    public boolean conflicts(UUID planId, UUID targetId, Target target) {
-        String sql = """
+    public boolean conflicts(UUID planId, UUID cameraId) {
+        return jdbc.sql("""
                 SELECT EXISTS (
                     SELECT 1 FROM floor_plan_positions p JOIN floors f ON f.plan_id = p.plan_id
-                    WHERE f.enabled AND p.plan_id <> :planId AND p.%s = :targetId
+                    WHERE f.enabled AND p.plan_id <> :planId AND p.camera_id = :cameraId
                 )
-                """.formatted(targetColumn(target));
-        return jdbc.sql(sql).param("planId", planId).param("targetId", targetId).query(Boolean.class).single();
+                """).param("planId", planId).param("cameraId", cameraId).query(Boolean.class).single();
     }
 
     @Override
@@ -182,19 +175,18 @@ public class PostgresFloorPlanRepositoryAdapter implements FloorPlanRepository {
     }
 
     @Override
-    public void savePosition(UUID planId, Target target, Position position) {
-        String sql = """
-                INSERT INTO floor_plan_positions (plan_id, %1$s, x, y) VALUES (:planId, :targetId, :x, :y)
-                ON CONFLICT (plan_id, %1$s) DO UPDATE SET x = EXCLUDED.x, y = EXCLUDED.y
-                """.formatted(targetColumn(target));
-        jdbc.sql(sql).param("planId", planId).param("targetId", position.targetId())
+    public void savePosition(UUID planId, Position position) {
+        jdbc.sql("""
+                INSERT INTO floor_plan_positions (plan_id, camera_id, x, y) VALUES (:planId, :cameraId, :x, :y)
+                ON CONFLICT (plan_id, camera_id) DO UPDATE SET x = EXCLUDED.x, y = EXCLUDED.y
+                """).param("planId", planId).param("cameraId", position.targetId())
                 .param("x", position.x()).param("y", position.y()).update();
     }
 
     @Override
-    public void removePosition(UUID planId, Target target, UUID targetId) {
-        String sql = "DELETE FROM floor_plan_positions WHERE plan_id = :planId AND " + targetColumn(target) + " = :targetId";
-        jdbc.sql(sql).param("planId", planId).param("targetId", targetId).update();
+    public void removePosition(UUID planId, UUID cameraId) {
+        jdbc.sql("DELETE FROM floor_plan_positions WHERE plan_id = :planId AND camera_id = :cameraId")
+                .param("planId", planId).param("cameraId", cameraId).update();
     }
 
     @Override
@@ -224,19 +216,5 @@ public class PostgresFloorPlanRepositoryAdapter implements FloorPlanRepository {
                 VALUES (:event, :actorId, :subjectId, CAST(:details AS jsonb))
                 """.formatted(column)).param("event", event).param("actorId", actorId)
                 .param("subjectId", subjectId).param("details", details).update();
-    }
-
-    private static String targetColumn(Target target) {
-        return switch (target) {
-            case CAMERA -> "camera_id";
-            case ZONE -> "zone_id";
-        };
-    }
-
-    private static String targetTable(Target target) {
-        return switch (target) {
-            case CAMERA -> "cameras";
-            case ZONE -> "zones";
-        };
     }
 }

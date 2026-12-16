@@ -6,7 +6,6 @@ import dev.enzo.giacpe.facility.domain.model.FloorPlan;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Floor;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Image;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Position;
-import dev.enzo.giacpe.facility.domain.model.FloorPlan.Target;
 
 import java.util.List;
 import java.util.Optional;
@@ -38,28 +37,23 @@ public interface FloorPlanRepository {
 
     void archivePlan(UUID id);
 
-    List<Position> positions(UUID planId, Target target);
+    List<Position> positions(UUID planId);
 
-    Optional<Position> position(UUID planId, Target target, UUID targetId);
+    Optional<Position> position(UUID planId, UUID cameraId);
 
-    Optional<TargetStatus> lockTarget(UUID targetId, Target target);
+    boolean lockCamera(UUID cameraId);
 
-    boolean hasActiveTargets(UUID planId, Target target);
+    boolean hasActiveCameras(UUID planId);
 
-    boolean conflicts(UUID planId, UUID targetId, Target target);
+    boolean conflicts(UUID planId, UUID cameraId);
 
     boolean conflictsOnPublish(UUID planId, UUID floorId);
 
-    void savePosition(UUID planId, Target target, Position position);
+    void savePosition(UUID planId, Position position);
 
-    void removePosition(UUID planId, Target target, UUID targetId);
+    void removePosition(UUID planId, UUID cameraId);
 
     void auditFloor(UUID actorId, UUID floorId, FloorEvent event);
 
     void auditPlan(UUID actorId, UUID planId, PlanEvent event);
-
-    enum TargetStatus {
-        ACTIVE,
-        INACTIVE
-    }
 }
