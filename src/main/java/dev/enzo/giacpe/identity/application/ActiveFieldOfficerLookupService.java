@@ -36,7 +36,7 @@ public class ActiveFieldOfficerLookupService {
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean lockAndIsActive(UUID officerId) {
         access.lockAccessChanges();
-        return access.findPrimaryZone(officerId)
+        return access.findFloorAssignment(officerId)
                 .filter(user -> user.role() == UserRole.FIELD_OFFICER && user.active())
                 .isPresent();
     }

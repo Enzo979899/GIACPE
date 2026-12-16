@@ -3,12 +3,14 @@ package dev.enzo.giacpe.identity.infrastructure.persistence;
 import dev.enzo.giacpe.identity.domain.model.ActivationStatus;
 import dev.enzo.giacpe.identity.domain.model.UserRole;
 import jakarta.persistence.*;
+import org.hibernate.annotations.SQLRestriction;
 
 import java.time.Instant;
 import java.util.UUID;
 
 @Entity
 @Table(name = "users")
+@SQLRestriction("NOT archived")
 public class UserJpaEntity {
 
     @Id

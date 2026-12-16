@@ -1,6 +1,6 @@
 package dev.enzo.giacpe.identity.application;
 
-import dev.enzo.giacpe.facility.application.ZoneLookup;
+import dev.enzo.giacpe.identity.application.port.FloorAssignmentLookup;
 import dev.enzo.giacpe.identity.application.port.UserAccessRepository;
 import dev.enzo.giacpe.identity.application.port.UserSessionRevocation;
 import dev.enzo.giacpe.identity.domain.model.ActivationStatus;
@@ -29,17 +29,17 @@ public class UserAccessService {
     private final UserRepository users;
     private final UserAccessRepository access;
     private final UserSessionRevocation sessions;
-    private final ZoneLookup zones;
+    private final FloorAssignmentLookup floors;
     private final CurrentActor currentActor;
     private final ApplicationEventPublisher publisher;
 
     public UserAccessService(UserRepository users, UserAccessRepository access,
-                             UserSessionRevocation sessions, ZoneLookup zones, CurrentActor currentActor,
+                             UserSessionRevocation sessions, FloorAssignmentLookup floors, CurrentActor currentActor,
                              ApplicationEventPublisher publisher) {
         this.users = users;
         this.access = access;
         this.sessions = sessions;
-        this.zones = zones;
+        this.floors = floors;
         this.currentActor = currentActor;
         this.publisher = publisher;
     }
@@ -58,13 +58,13 @@ public class UserAccessService {
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
     @Transactional(readOnly = true)
-    public UUID getPrimaryZone(UUID userId) {
-        return requireFieldOfficer(userId).zoneId();
+    public UUID getFloor(UUID userId) {
+        return requireFieldOfficer(userId).floorId();
     }
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void changePrimaryZone(UUID userId, UUID zoneId) {
+    public void changeFloor(UUID userId, UUID floorId) {
         access.lockAccessChanges();
 
         String actorEmail = currentActor.name();
@@ -74,22 +74,22 @@ public class UserAccessService {
                 .orElseThrow(() -> new AccessDeniedException("An active administrator or manager is required"));
 
         var assignment = requireFieldOfficer(userId);
-        if (zoneId != null) {
+        if (floorId != null) {
             if (!assignment.active()) {
-                throw new ApplicationException(Kind.CONFLICT, "Only active field officers can be assigned a primary zone");
+                throw new ApplicationException(Kind.CONFLICT, "Only active field officers can be assigned to a floor");
             }
-            if (!zones.existsById(zoneId)) {
-                throw new ApplicationException(Kind.NOT_FOUND, "Zone not found");
+            if (!floors.lockAndExists(floorId)) {
+                throw new ApplicationException(Kind.NOT_FOUND, "Floor not found");
             }
         }
-        access.changePrimaryZone(actor.getUserId(), userId, assignment.zoneId(), zoneId);
+        access.changeFloor(actor.getUserId(), userId, assignment.floorId(), floorId);
     }
 
-    private UserAccessRepository.PrimaryZone requireFieldOfficer(UUID userId) {
-        var assignment = access.findPrimaryZone(userId)
+    private UserAccessRepository.FloorAssignment requireFieldOfficer(UUID userId) {
+        var assignment = access.findFloorAssignment(userId)
                 .orElseThrow(() -> new ApplicationException(Kind.NOT_FOUND, "User not found"));
         if (assignment.role() != UserRole.FIELD_OFFICER) {
-            throw new ApplicationException(Kind.CONFLICT, "Only field officers have a primary zone");
+            throw new ApplicationException(Kind.CONFLICT, "Only field officers can be assigned to a floor");
         }
         return assignment;
     }
@@ -99,10 +99,7 @@ public class UserAccessService {
     public ChangeResult changeAccess(UUID userId, UserRole role, boolean enabled) {
         access.lockAccessChanges();
 
-        String actorEmail = currentActor.name();
-        User actor = users.findByEmail(actorEmail)
-                .filter(User::isActiveGlobalAdmin)
-                .orElseThrow(() -> new AccessDeniedException("An active global administrator is required"));
+        User actor = requireAdministrator();
 
         var target = users.findById(userId);
         if (target.isEmpty()) {
@@ -129,7 +126,7 @@ public class UserAccessService {
                 && (role != UserRole.FIELD_OFFICER || !enabled);
         if (officerAccessRemoved) {
             var assignment = requireFieldOfficer(userId);
-            access.changePrimaryZone(actor.getUserId(), userId, assignment.zoneId(), null);
+            access.changeFloor(actor.getUserId(), userId, assignment.floorId(), null);
         }
         users.save(updated);
         String eventType = user.isEnabled() && !updated.isEnabled()
@@ -146,6 +143,35 @@ public class UserAccessService {
             }
         });
         return ChangeResult.SUCCESS;
+    }
+
+    @PreAuthorize("hasRole('GLOBAL_ADMIN')")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public ChangeResult archive(UUID userId) {
+        access.lockAccessChanges();
+        User actor = requireAdministrator();
+        var target = users.findById(userId);
+        if (target.isEmpty()) {
+            return ChangeResult.USER_NOT_FOUND;
+        }
+
+        User user = target.get();
+        if (user.isEnabled()) {
+            ChangeResult result = changeAccess(userId, user.getUserRole(), false);
+            if (result != ChangeResult.SUCCESS) {
+                return result;
+            }
+        }
+        access.archive(userId);
+        access.appendAuditEvent("USER_ARCHIVED", actor.getUserId(), user,
+                user.isEnabled() ? user.changeAccess(user.getUserRole(), false, Instant.now()) : user);
+        return ChangeResult.SUCCESS;
+    }
+
+    private User requireAdministrator() {
+        return users.findByEmail(currentActor.name())
+                .filter(User::isActiveGlobalAdmin)
+                .orElseThrow(() -> new AccessDeniedException("An active global administrator is required"));
     }
 
     public enum ChangeResult {

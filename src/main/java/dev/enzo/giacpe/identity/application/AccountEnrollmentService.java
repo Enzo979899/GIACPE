@@ -1,6 +1,7 @@
 package dev.enzo.giacpe.identity.application;
 
 import dev.enzo.giacpe.identity.application.port.AccountEnrollmentRepository;
+import dev.enzo.giacpe.identity.application.port.UserAccessRepository;
 import dev.enzo.giacpe.identity.domain.model.ActivationStatus;
 import dev.enzo.giacpe.identity.domain.model.User;
 import dev.enzo.giacpe.identity.domain.model.UserRole;
@@ -28,16 +29,18 @@ public class AccountEnrollmentService {
 
     private final UserRepository users;
     private final AccountEnrollmentRepository enrollment;
+    private final UserAccessRepository access;
     private final PasswordEncoder passwordEncoder;
     private final ActiveGlobalAdministratorLookup administrators;
     private final SecureRandom random = new SecureRandom();
 
     public AccountEnrollmentService(UserRepository users,
                                     AccountEnrollmentRepository enrollment,
-                                    PasswordEncoder passwordEncoder,
+                                    UserAccessRepository access, PasswordEncoder passwordEncoder,
                                     ActiveGlobalAdministratorLookup administrators) {
         this.users = users;
         this.enrollment = enrollment;
+        this.access = access;
         this.passwordEncoder = passwordEncoder;
         this.administrators = administrators;
     }
@@ -63,6 +66,7 @@ public class AccountEnrollmentService {
 
     @PreAuthorize("hasRole('GLOBAL_ADMIN')")
     public IssuedInvitation renewInvitation(UUID userId) {
+        access.lockAccessChanges();
         UUID actorId = currentGlobalAdminId();
         String token = generateToken();
         OffsetDateTime expiresAt = enrollment.renewExpiredInvitation(userId, hashToken(token))
@@ -75,6 +79,7 @@ public class AccountEnrollmentService {
 
     public void activate(String token, String password) {
         PasswordPolicy.validate(password);
+        access.lockAccessChanges();
 
         UUID userId = enrollment.consumeInvitation(hashToken(token))
                 .orElseThrow(this::unavailableInvitation);
