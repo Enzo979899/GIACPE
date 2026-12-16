@@ -120,6 +120,32 @@ class DetectionIngestionIntegrationTest {
     }
 
     @Test
+    void detectionTrackingAcceptsACameraWithoutAZone() throws Exception {
+        jdbc.sql("UPDATE cameras SET zone_id = NULL WHERE id = :id").param("id", CAMERA).update();
+        String zoneField = "\"zoneId\":\"%s\",".formatted(zone);
+        send(body(event, "INICIO", 1, CAMERA, zone).replace(zoneField, ""), TOKEN)
+                .andExpect(status().isCreated());
+        send(body(UUID.randomUUID(), "ACTUALIZACION", 2, CAMERA, zone).replace(zoneField, ""), TOKEN)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.alertId").value(alertId().toString()));
+        send(end(3).replace(zoneField, ""), TOKEN).andExpect(status().isCreated());
+        assertEquals(1, jdbc.sql("SELECT count(*) FROM alerts WHERE id = :id AND zone_id IS NULL")
+                .param("id", alertId()).query(Integer.class).single());
+        MockHttpSession admin = login(recipient("GLOBAL_ADMIN", true));
+        mvc.perform(post("/api/alerts/{id}/confirmation", alertId()).session(admin).with(csrf())
+                        .contentType(APPLICATION_JSON).content("""
+                                {"justification":"Verified on the plan"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.cameraId").value(CAMERA.toString()))
+                .andExpect(jsonPath("$.zoneId").doesNotExist());
+        mvc.perform(get("/api/map/markers").session(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.cameraId == '%s')].members[0].type", CAMERA)
+                        .value(org.hamcrest.Matchers.hasItem("INCIDENT")));
+    }
+
+    @Test
     void simulatedVideoProducerUsesTheSameContractForTwoSituationsOfTheSameType() throws Exception {
         MockHttpSession admin = login(recipient("GLOBAL_ADMIN", true));
         mvc.perform(put("/api/cameras/{id}/video-source", CAMERA).session(admin).with(csrf())

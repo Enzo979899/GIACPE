@@ -10,6 +10,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -54,6 +55,20 @@ public class CameraController {
         return ResponseEntity.of(cameras.update(id, request.technicalReference(), request.status(), request.zoneId())
                 .map(CameraResponse::from));
     }
+
+    @PutMapping("/{id}/status")
+    public ResponseEntity<CameraResponse> changeStatus(@PathVariable UUID id,
+                                                        @Valid @RequestBody CameraStatusRequest request) {
+        return ResponseEntity.of(cameras.changeStatus(id, request.status()).map(CameraResponse::from));
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> archive(@PathVariable UUID id) {
+        cameras.archive(id);
+        return ResponseEntity.noContent().build();
+    }
+
+    public record CameraStatusRequest(@NotNull CameraStatus status) {}
 
     @PutMapping("/{id}/video-source")
     public ResponseEntity<CameraResponse> configureVideoSource(@PathVariable UUID id,

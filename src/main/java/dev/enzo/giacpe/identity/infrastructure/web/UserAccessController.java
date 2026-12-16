@@ -38,14 +38,24 @@ public class UserAccessController {
     @GetMapping("/api/users/field-officers")
     public List<FieldOfficerOptionResponse> listFieldOfficers() {
         return access.listActiveFieldOfficers().stream()
-                .map(officer -> new FieldOfficerOptionResponse(officer.id(), officer.name(), officer.primaryZoneId()))
+                .map(officer -> new FieldOfficerOptionResponse(officer.id(), officer.name(), officer.floorId()))
                 .toList();
     }
 
     @PutMapping("/api/users/{userId}/access")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void changeAccess(@PathVariable UUID userId, @Valid @RequestBody ChangeUserAccessRequest request) {
-        switch (access.changeAccess(userId, request.role(), request.enabled())) {
+        requireSuccess(access.changeAccess(userId, request.role(), request.enabled()));
+    }
+
+    @DeleteMapping("/api/users/{userId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void archiveUser(@PathVariable UUID userId) {
+        requireSuccess(access.archive(userId));
+    }
+
+    private static void requireSuccess(UserAccessService.ChangeResult result) {
+        switch (result) {
             case SUCCESS -> { }
             case USER_NOT_FOUND -> throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
             case USER_PENDING -> throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -55,28 +65,28 @@ public class UserAccessController {
         }
     }
 
-    @GetMapping("/api/users/{userId}/primary-zone")
-    public PrimaryZoneResponse getPrimaryZone(@PathVariable UUID userId) {
-        return new PrimaryZoneResponse(access.getPrimaryZone(userId));
+    @GetMapping("/api/users/{userId}/floor")
+    public FloorResponse getFloor(@PathVariable UUID userId) {
+        return new FloorResponse(access.getFloor(userId));
     }
 
-    @PutMapping("/api/users/{userId}/primary-zone")
+    @PutMapping("/api/users/{userId}/floor")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void setPrimaryZone(@PathVariable UUID userId, @Valid @RequestBody SetPrimaryZoneRequest request) {
-        access.changePrimaryZone(userId, request.zoneId());
+    public void setFloor(@PathVariable UUID userId, @Valid @RequestBody SetFloorRequest request) {
+        access.changeFloor(userId, request.floorId());
     }
 
-    @DeleteMapping("/api/users/{userId}/primary-zone")
+    @DeleteMapping("/api/users/{userId}/floor")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void removePrimaryZone(@PathVariable UUID userId) {
-        access.changePrimaryZone(userId, null);
+    public void removeFloor(@PathVariable UUID userId) {
+        access.changeFloor(userId, null);
     }
 
-    public record FieldOfficerOptionResponse(UUID id, String name, UUID primaryZoneId) {}
+    public record FieldOfficerOptionResponse(UUID id, String name, UUID floorId) {}
 
-    public record PrimaryZoneResponse(UUID zoneId) {}
+    public record FloorResponse(UUID floorId) {}
 
-    public record SetPrimaryZoneRequest(@NotNull UUID zoneId) {}
+    public record SetFloorRequest(@NotNull UUID floorId) {}
 
     public record UserSummaryResponse(UUID id, String name, String email, UserRole role,
                                       ActivationStatus activationStatus, boolean enabled) {}

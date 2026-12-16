@@ -14,11 +14,11 @@ public interface CameraRepository {
 
     Optional<Camera> findByIdForUpdate(UUID id);
 
-    boolean existsActiveByZoneId(UUID zoneId);
-
     void insert(Camera camera);
 
     void update(Camera camera);
+
+    void archive(UUID id);
 
     void appendAuditEvent(String eventType, UUID actorId, Camera before, Camera after);
 

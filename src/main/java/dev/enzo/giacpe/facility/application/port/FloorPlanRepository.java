@@ -32,6 +32,8 @@ public interface FloorPlanRepository {
 
     void updateFloor(Floor floor);
 
+    boolean hasAssignedOfficers(UUID floorId);
+
     void archiveFloor(UUID id);
 
     void archivePlan(UUID id);

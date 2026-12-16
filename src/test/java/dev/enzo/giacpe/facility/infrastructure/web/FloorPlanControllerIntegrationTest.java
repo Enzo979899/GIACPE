@@ -90,6 +90,27 @@ class FloorPlanControllerIntegrationTest {
     }
 
     @Test
+    void activeFloorsOnlyIncludePublishedPlansAndUploadsRequireAnImage() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        MockHttpSession manager = login(UserRole.MANAGER);
+        UUID draft = floor(admin);
+        UUID active = floor(admin);
+        UUID plan = upload(admin);
+        publish(admin, active, plan).andExpect(status().isOk());
+        mockMvc.perform(get(FLOORS).param("activeOnly", "true").session(manager))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == '%s')]", active).isNotEmpty())
+                .andExpect(jsonPath("$[?(@.id == '%s')]", draft).isEmpty());
+        mockMvc.perform(multipart(PLANS).param("name", "Without image").session(admin).with(csrf()))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(put(FLOORS + "/{id}/plan/deactivation", active).session(admin).with(csrf()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get(FLOORS).param("activeOnly", "true").session(manager))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == '%s')]", active).isEmpty());
+    }
+
+    @Test
     void rejectsTruncatedPngWithReadableDimensionsBeforePersistingIt() throws Exception {
         MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
         String name = "Truncated PNG " + UUID.randomUUID();
@@ -120,20 +141,10 @@ class FloorPlanControllerIntegrationTest {
                 """).param("id", camera).param("reference", camera.toString()).param("zone", zone).update();
 
         place(admin, current, "cameras", camera, "{\"x\":0.25,\"y\":0.75}").andExpect(status().isOk());
-        place(admin, current, "zones", zone, "{\"x\":0.5,\"y\":0.5}").andExpect(status().isOk());
         publish(admin, firstFloor, current).andExpect(status().isOk());
-        place(admin, current, "zones", UUID.randomUUID(), "{\"x\":0.5,\"y\":0.5}")
-                .andExpect(status().isNotFound())
-                .andExpect(status().reason("Camera or zone not found"));
-        UUID inactiveZone = UUID.randomUUID();
-        jdbc.sql("INSERT INTO zones (id, name, status) VALUES (:id, 'Inactive test zone', 'INACTIVE')")
-                .param("id", inactiveZone).update();
-        place(admin, current, "zones", inactiveZone, "{\"x\":0.5,\"y\":0.5}").andExpect(status().isOk());
-        mockMvc.perform(delete(PLANS + "/{id}/zones/{zone}", current, inactiveZone).session(admin).with(csrf()))
-                .andExpect(status().isNoContent());
+        place(admin, current, "zones", zone, "{\"x\":0.5,\"y\":0.5}").andExpect(status().isForbidden());
         publish(admin, secondFloor, current).andExpect(status().isConflict());
         publish(admin, secondFloor, secondPlan).andExpect(status().isOk());
-        place(admin, secondPlan, "zones", zone, "{\"x\":0.5,\"y\":0.5}").andExpect(status().isConflict());
         place(admin, current, "cameras", camera, "{\"x\":0.7,\"y\":0.3}").andExpect(status().isOk());
         mockMvc.perform(get(PLANS + "/{id}", current).session(admin))
                 .andExpect(jsonPath("$.cameras[0].x").value(0.7))
@@ -145,8 +156,6 @@ class FloorPlanControllerIntegrationTest {
         publish(admin, firstFloor, draft).andExpect(status().isConflict());
         mockMvc.perform(delete(PLANS + "/{id}/cameras/{camera}", current, camera).session(admin).with(csrf()))
                 .andExpect(status().isConflict());
-        mockMvc.perform(delete(PLANS + "/{id}/zones/{zone}", current, zone).session(admin).with(csrf()))
-                .andExpect(status().isConflict());
         mockMvc.perform(delete(FLOORS + "/{id}", firstFloor).session(admin).with(csrf()))
                 .andExpect(status().isConflict());
 
@@ -155,13 +164,11 @@ class FloorPlanControllerIntegrationTest {
         publish(admin, secondFloor, draft).andExpect(status().isOk());
         mockMvc.perform(delete(PLANS + "/{id}/cameras/{camera}", current, camera).session(admin).with(csrf()))
                 .andExpect(status().isNoContent());
-        mockMvc.perform(delete(PLANS + "/{id}/zones/{zone}", current, zone).session(admin).with(csrf()))
-                .andExpect(status().isNoContent());
         mockMvc.perform(delete(FLOORS + "/{id}", firstFloor).session(admin).with(csrf()))
                 .andExpect(status().isNoContent());
         mockMvc.perform(get("/api/cameras/{id}", camera).session(admin))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACTIVE"));
-        assertEquals(7, jdbc.sql("""
+        assertEquals(3, jdbc.sql("""
                 SELECT count(*) FROM audit_events
                 WHERE subject_floor_plan_id = :id AND event_type = 'FLOOR_PLAN_POSITION_CHANGED'
                 """).param("id", current).query(Integer.class).single());

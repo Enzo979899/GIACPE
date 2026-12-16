@@ -69,10 +69,10 @@ class UserAccessControllerIntegrationTest {
     @Autowired
     private AuthenticationManager authenticationManager;
 
-    private static final String PRIMARY_ZONE_PATH = "/api/users/{userId}/primary-zone";
+    private static final String FLOOR_PATH = "/api/users/{userId}/floor";
 
     private final List<UUID> userIds = new ArrayList<>();
-    private final List<UUID> zoneIds = new ArrayList<>();
+    private final List<UUID> floorIds = new ArrayList<>();
 
     @AfterEach
     void deleteTestData() {
@@ -84,44 +84,66 @@ class UserAccessControllerIntegrationTest {
         for (UUID userId : userIds) {
             jdbc.sql("DELETE FROM users WHERE id = :id").param("id", userId).update();
         }
-        for (UUID zoneId : zoneIds) {
-            jdbc.sql("DELETE FROM zones WHERE id = :id").param("id", zoneId).update();
+        for (UUID floorId : floorIds) {
+            jdbc.sql("DELETE FROM floors WHERE id = :id").param("id", floorId).update();
         }
     }
 
-    private UUID createZone() {
+    private UUID createFloor() {
         UUID id = UUID.randomUUID();
-        jdbc.sql("INSERT INTO zones (id, name, status) VALUES (:id, 'Test zone', 'ACTIVE')")
+        jdbc.sql("INSERT INTO floors (id, name) VALUES (:id, 'Test floor')")
                 .param("id", id).update();
-        zoneIds.add(id);
+        floorIds.add(id);
         return id;
     }
 
-    private MockHttpServletRequestBuilder setPrimaryZone(UUID userId, UUID zoneId) {
-        return put(PRIMARY_ZONE_PATH, userId).contentType(MediaType.APPLICATION_JSON)
+    private MockHttpServletRequestBuilder setFloor(UUID userId, UUID floorId) {
+        return put(FLOOR_PATH, userId).contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"zoneId":"%s"}
-                        """.formatted(zoneId));
+                        {"floorId":"%s"}
+                        """.formatted(floorId));
     }
 
-    private List<PrimaryZoneChange> primaryZoneChanges(UUID userId) {
+    private List<FloorChange> floorChanges(UUID userId) {
         return jdbc.sql("""
-                SELECT actor_user_id, (details ->> 'previousZoneId')::uuid AS previous_zone_id,
-                    (details ->> 'zoneId')::uuid AS zone_id
+                SELECT actor_user_id, (details ->> 'previousFloorId')::uuid AS previous_floor_id,
+                    (details ->> 'floorId')::uuid AS floor_id
                 FROM audit_events
-                WHERE subject_user_id = :userId AND event_type = 'USER_PRIMARY_ZONE_CHANGED'
+                WHERE subject_user_id = :userId AND event_type = 'USER_FLOOR_CHANGED'
                 ORDER BY id
                 """)
                 .param("userId", userId)
-                .query((row, index) -> new PrimaryZoneChange(row.getObject("actor_user_id", UUID.class),
-                        row.getObject("previous_zone_id", UUID.class), row.getObject("zone_id", UUID.class)))
+                .query((row, index) -> new FloorChange(row.getObject("actor_user_id", UUID.class),
+                        row.getObject("previous_floor_id", UUID.class), row.getObject("floor_id", UUID.class)))
                 .list();
     }
 
-    private record PrimaryZoneChange(UUID actorId, UUID previousZoneId, UUID zoneId) {}
+    private record FloorChange(UUID actorId, UUID previousFloorId, UUID floorId) {}
 
     @Test
-    void shouldListOnlyActiveFieldOfficersWithTheirPrimaryZoneForBothAuthorizedRoles() throws Exception {
+    void archivesAnAccountWithoutDeletingItsHistoryOrLeavingAnActiveSession() throws Exception {
+        User admin = createUser(UserRole.GLOBAL_ADMIN);
+        User manager = createUser(UserRole.MANAGER);
+        User officer = createUser(UserRole.FIELD_OFFICER);
+        MockHttpSession adminSession = login(admin);
+        MockHttpSession officerSession = login(officer);
+        String path = "/api/users/{id}";
+
+        mockMvc.perform(delete(path, officer.getUserId()).session(login(manager)).with(csrf()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(delete(path, officer.getUserId()).session(adminSession).with(csrf()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/auth/me").session(officerSession)).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/users").session(adminSession))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == '%s')]", officer.getUserId()).isEmpty());
+        assertEquals(List.of("USER_DEACTIVATED", "USER_ARCHIVED"), auditTypes(officer));
+        assertEquals(true, jdbc.sql("SELECT archived AND NOT enabled FROM users WHERE id = :id")
+                .param("id", officer.getUserId()).query(Boolean.class).single());
+    }
+
+    @Test
+    void shouldListOnlyActiveFieldOfficersWithTheirFloorForBothAuthorizedRoles() throws Exception {
         User admin = createUser(UserRole.GLOBAL_ADMIN);
         User manager = createUser(UserRole.MANAGER);
         User assigned = createUser(UserRole.FIELD_OFFICER);
@@ -129,10 +151,10 @@ class UserAccessControllerIntegrationTest {
         User inactive = createUser(UserRole.FIELD_OFFICER);
         MockHttpSession adminSession = login(admin);
         MockHttpSession managerSession = login(manager);
-        UUID zoneId = createZone();
+        UUID floorId = createFloor();
         String path = "/api/users/field-officers";
 
-        mockMvc.perform(setPrimaryZone(assigned.getUserId(), zoneId).session(managerSession).with(csrf()))
+        mockMvc.perform(setFloor(assigned.getUserId(), floorId).session(managerSession).with(csrf()))
                 .andExpect(status().isNoContent());
         mockMvc.perform(changeRequest(inactive, UserRole.FIELD_OFFICER, false).session(adminSession).with(csrf()))
                 .andExpect(status().isNoContent());
@@ -145,10 +167,10 @@ class UserAccessControllerIntegrationTest {
             JsonNode options = json.readTree(body);
             assertTrue(options.isArray());
             assertTrue(options.valueStream().anyMatch(json.readTree("""
-                    {"id":"%s","name":"Test User","primaryZoneId":"%s"}
-                    """.formatted(assigned.getUserId(), zoneId))::equals));
+                    {"id":"%s","name":"Test User","floorId":"%s"}
+                    """.formatted(assigned.getUserId(), floorId))::equals));
             assertTrue(options.valueStream().anyMatch(json.readTree("""
-                    {"id":"%s","name":"Test User","primaryZoneId":null}
+                    {"id":"%s","name":"Test User","floorId":null}
                     """.formatted(unassigned.getUserId()))::equals));
             List<String> ids = options.valueStream().map(option -> option.path("id").asString()).toList();
             assertFalse(ids.contains(inactive.getUserId().toString()));
@@ -162,73 +184,75 @@ class UserAccessControllerIntegrationTest {
     }
 
     @Test
-    void shouldAssignReplaceAndRemovePrimaryZoneWithAudit() throws Exception {
+    void shouldAssignReplaceAndRemoveFloorWithAudit() throws Exception {
         User manager = createUser(UserRole.MANAGER);
         User admin = createUser(UserRole.GLOBAL_ADMIN);
         UUID officerId = createUser(UserRole.FIELD_OFFICER).getUserId();
         UUID anotherOfficerId = createUser(UserRole.FIELD_OFFICER).getUserId();
         MockHttpSession managerSession = login(manager);
         MockHttpSession adminSession = login(admin);
-        UUID firstZoneId = createZone();
-        UUID secondZoneId = createZone();
-        jdbc.sql("UPDATE zones SET status = 'INACTIVE' WHERE id = :id")
-                .param("id", secondZoneId).update();
+        UUID firstFloorId = createFloor();
+        UUID secondFloorId = createFloor();
 
-        mockMvc.perform(get(PRIMARY_ZONE_PATH, officerId).session(managerSession))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.zoneId").isEmpty());
-        mockMvc.perform(setPrimaryZone(officerId, firstZoneId).session(managerSession).with(csrf()))
+        mockMvc.perform(get(FLOOR_PATH, officerId).session(managerSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.floorId").isEmpty());
+        mockMvc.perform(setFloor(officerId, firstFloorId).session(managerSession).with(csrf()))
                 .andExpect(status().isNoContent());
-        mockMvc.perform(setPrimaryZone(anotherOfficerId, firstZoneId).session(adminSession).with(csrf()))
+        mockMvc.perform(setFloor(anotherOfficerId, firstFloorId).session(adminSession).with(csrf()))
                 .andExpect(status().isNoContent());
-        mockMvc.perform(setPrimaryZone(officerId, firstZoneId).session(adminSession).with(csrf()))
+        mockMvc.perform(setFloor(officerId, firstFloorId).session(adminSession).with(csrf()))
                 .andExpect(status().isNoContent());
-        mockMvc.perform(setPrimaryZone(officerId, secondZoneId).session(adminSession).with(csrf()))
+        mockMvc.perform(delete("/api/floors/{id}", firstFloorId).session(adminSession).with(csrf()))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get("/api/users/{id}/primary-zone", officerId).session(adminSession))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(setFloor(officerId, secondFloorId).session(adminSession).with(csrf()))
                 .andExpect(status().isNoContent());
-        mockMvc.perform(get(PRIMARY_ZONE_PATH, officerId).session(managerSession))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.zoneId").value(secondZoneId.toString()));
-        mockMvc.perform(delete(PRIMARY_ZONE_PATH, officerId).session(managerSession).with(csrf()))
+        mockMvc.perform(get(FLOOR_PATH, officerId).session(managerSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.floorId").value(secondFloorId.toString()));
+        mockMvc.perform(delete(FLOOR_PATH, officerId).session(managerSession).with(csrf()))
                 .andExpect(status().isNoContent());
-        mockMvc.perform(delete(PRIMARY_ZONE_PATH, officerId).session(adminSession).with(csrf()))
+        mockMvc.perform(delete(FLOOR_PATH, officerId).session(adminSession).with(csrf()))
                 .andExpect(status().isNoContent());
-        mockMvc.perform(get(PRIMARY_ZONE_PATH, officerId).session(adminSession))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.zoneId").isEmpty());
-        mockMvc.perform(get(PRIMARY_ZONE_PATH, anotherOfficerId).session(managerSession))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.zoneId").value(firstZoneId.toString()));
+        mockMvc.perform(get(FLOOR_PATH, officerId).session(adminSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.floorId").isEmpty());
+        mockMvc.perform(get(FLOOR_PATH, anotherOfficerId).session(managerSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.floorId").value(firstFloorId.toString()));
 
         assertEquals(List.of(
-                new PrimaryZoneChange(manager.getUserId(), null, firstZoneId),
-                new PrimaryZoneChange(admin.getUserId(), firstZoneId, secondZoneId),
-                new PrimaryZoneChange(manager.getUserId(), secondZoneId, null)), primaryZoneChanges(officerId));
+                new FloorChange(manager.getUserId(), null, firstFloorId),
+                new FloorChange(admin.getUserId(), firstFloorId, secondFloorId),
+                new FloorChange(manager.getUserId(), secondFloorId, null)), floorChanges(officerId));
     }
 
     @Test
-    void shouldRejectUnauthorizedAndInvalidPrimaryZoneChanges() throws Exception {
+    void shouldRejectUnauthorizedAndInvalidFloorChanges() throws Exception {
         User manager = createUser(UserRole.MANAGER);
         User officer = createUser(UserRole.FIELD_OFFICER);
         UUID officerId = officer.getUserId();
-        UUID zoneId = createZone();
+        UUID floorId = createFloor();
         MockHttpSession managerSession = login(manager);
         MockHttpSession officerSession = login(officer);
 
-        mockMvc.perform(setPrimaryZone(officerId, zoneId).with(csrf()))
+        mockMvc.perform(setFloor(officerId, floorId).with(csrf()))
                 .andExpect(status().isUnauthorized());
-        mockMvc.perform(setPrimaryZone(officerId, zoneId).session(officerSession).with(csrf()))
+        mockMvc.perform(setFloor(officerId, floorId).session(officerSession).with(csrf()))
                 .andExpect(status().isForbidden());
-        mockMvc.perform(delete(PRIMARY_ZONE_PATH, officerId).session(officerSession).with(csrf()))
+        mockMvc.perform(delete(FLOOR_PATH, officerId).session(officerSession).with(csrf()))
                 .andExpect(status().isForbidden());
-        mockMvc.perform(setPrimaryZone(officerId, zoneId).session(managerSession))
+        mockMvc.perform(setFloor(officerId, floorId).session(managerSession))
                 .andExpect(status().isForbidden());
-        mockMvc.perform(setPrimaryZone(manager.getUserId(), zoneId).session(managerSession).with(csrf()))
+        mockMvc.perform(setFloor(manager.getUserId(), floorId).session(managerSession).with(csrf()))
                 .andExpect(status().isConflict());
-        mockMvc.perform(setPrimaryZone(UUID.randomUUID(), zoneId).session(managerSession).with(csrf()))
+        mockMvc.perform(setFloor(UUID.randomUUID(), floorId).session(managerSession).with(csrf()))
                 .andExpect(status().isNotFound());
-        mockMvc.perform(setPrimaryZone(officerId, UUID.randomUUID()).session(managerSession).with(csrf()))
+        mockMvc.perform(setFloor(officerId, UUID.randomUUID()).session(managerSession).with(csrf()))
                 .andExpect(status().isNotFound())
-                .andExpect(status().reason("Zone not found"));
-        mockMvc.perform(put(PRIMARY_ZONE_PATH, officerId).session(managerSession).with(csrf())
+                .andExpect(status().reason("Floor not found"));
+        mockMvc.perform(put(FLOOR_PATH, officerId).session(managerSession).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isBadRequest());
-        assertTrue(primaryZoneChanges(officerId).isEmpty());
+        assertTrue(floorChanges(officerId).isEmpty());
     }
 
     @Test
@@ -236,18 +260,18 @@ class UserAccessControllerIntegrationTest {
         User admin = createUser(UserRole.GLOBAL_ADMIN);
         User officer = createUser(UserRole.FIELD_OFFICER);
         MockHttpSession adminSession = login(admin);
-        UUID zoneId = createZone();
+        UUID floorId = createFloor();
 
-        mockMvc.perform(setPrimaryZone(officer.getUserId(), zoneId).session(adminSession).with(csrf()))
+        mockMvc.perform(setFloor(officer.getUserId(), floorId).session(adminSession).with(csrf()))
                 .andExpect(status().isNoContent());
         mockMvc.perform(changeRequest(officer, UserRole.MANAGER, true).session(adminSession).with(csrf()))
                 .andExpect(status().isNoContent());
         mockMvc.perform(changeRequest(officer, UserRole.FIELD_OFFICER, true).session(adminSession).with(csrf()))
                 .andExpect(status().isNoContent());
-        mockMvc.perform(get(PRIMARY_ZONE_PATH, officer.getUserId()).session(adminSession))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.zoneId").isEmpty());
-        assertEquals(List.of(new PrimaryZoneChange(admin.getUserId(), null, zoneId),
-                new PrimaryZoneChange(admin.getUserId(), zoneId, null)), primaryZoneChanges(officer.getUserId()));
+        mockMvc.perform(get(FLOOR_PATH, officer.getUserId()).session(adminSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.floorId").isEmpty());
+        assertEquals(List.of(new FloorChange(admin.getUserId(), null, floorId),
+                new FloorChange(admin.getUserId(), floorId, null)), floorChanges(officer.getUserId()));
     }
 
     private List<String> auditTypes(User user) {
@@ -360,8 +384,8 @@ class UserAccessControllerIntegrationTest {
         User officer = createUser(UserRole.FIELD_OFFICER);
         MockHttpSession session = login(admin);
         UUID officerId = officer.getUserId();
-        UUID zoneId = createZone();
-        mockMvc.perform(setPrimaryZone(officerId, zoneId).session(session).with(csrf()))
+        UUID floorId = createFloor();
+        mockMvc.perform(setFloor(officerId, floorId).session(session).with(csrf()))
                 .andExpect(status().isNoContent());
         User before = users.findById(officer.getUserId()).orElseThrow();
 
@@ -377,14 +401,14 @@ class UserAccessControllerIntegrationTest {
         assertEquals(officer.getEmail(), afterRetry.getEmail());
         assertEquals(before.getCreatedAt(), afterRetry.getCreatedAt());
         assertEquals(deactivated.getUpdatedAt(), afterRetry.getUpdatedAt());
-        mockMvc.perform(setPrimaryZone(officerId, zoneId).session(session).with(csrf()))
+        mockMvc.perform(setFloor(officerId, floorId).session(session).with(csrf()))
                 .andExpect(status().isConflict());
-        mockMvc.perform(get(PRIMARY_ZONE_PATH, officerId).session(session))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.zoneId").isEmpty());
-        assertEquals(List.of("USER_PRIMARY_ZONE_CHANGED", "USER_PRIMARY_ZONE_CHANGED", "USER_DEACTIVATED"),
+        mockMvc.perform(get(FLOOR_PATH, officerId).session(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.floorId").isEmpty());
+        assertEquals(List.of("USER_FLOOR_CHANGED", "USER_FLOOR_CHANGED", "USER_DEACTIVATED"),
                 auditTypes(officer));
-        assertEquals(List.of(new PrimaryZoneChange(admin.getUserId(), null, zoneId),
-                new PrimaryZoneChange(admin.getUserId(), zoneId, null)), primaryZoneChanges(officerId));
+        assertEquals(List.of(new FloorChange(admin.getUserId(), null, floorId),
+                new FloorChange(admin.getUserId(), floorId, null)), floorChanges(officerId));
     }
 
     @Test

@@ -31,6 +31,12 @@ public class PostgresUserAccessRepositoryAdapter implements UserAccessRepository
     }
 
     @Override
+    public void archive(UUID userId) {
+        jdbc.sql("UPDATE users SET archived = TRUE, enabled = FALSE WHERE id = :id")
+                .param("id", userId).update();
+    }
+
+    @Override
     public boolean hasAnotherActiveGlobalAdmin(UUID userId) {
         return jdbc.sql("""
                 SELECT EXISTS (
@@ -50,49 +56,49 @@ public class PostgresUserAccessRepositoryAdapter implements UserAccessRepository
     @Override
     public List<FieldOfficerOption> findActiveFieldOfficers() {
         return jdbc.sql("""
-                SELECT id, name, primary_zone_id
+                SELECT id, name, floor_id
                 FROM users
                 WHERE role = 'FIELD_OFFICER' AND activation_status = 'ACTIVATED' AND enabled
                 ORDER BY name, id
                 """)
                 .query((row, index) -> new FieldOfficerOption(row.getObject("id", UUID.class),
-                        row.getString("name"), row.getObject("primary_zone_id", UUID.class)))
+                        row.getString("name"), row.getObject("floor_id", UUID.class)))
                 .list();
     }
 
     @Override
-    public Optional<PrimaryZone> findPrimaryZone(UUID userId) {
-        return jdbc.sql("SELECT role, primary_zone_id, activation_status, enabled FROM users WHERE id = :id")
+    public Optional<FloorAssignment> findFloorAssignment(UUID userId) {
+        return jdbc.sql("SELECT role, floor_id, activation_status, enabled FROM users WHERE id = :id AND NOT archived")
                 .param("id", userId)
-                .query((row, index) -> new PrimaryZone(UserRole.valueOf(row.getString("role")),
-                        row.getObject("primary_zone_id", UUID.class),
+                .query((row, index) -> new FloorAssignment(UserRole.valueOf(row.getString("role")),
+                        row.getObject("floor_id", UUID.class),
                         row.getBoolean("enabled") && "ACTIVATED".equals(row.getString("activation_status"))))
                 .optional();
     }
 
     @Override
-    public void changePrimaryZone(UUID actorId, UUID userId, UUID previousZoneId, UUID zoneId) {
-        if (Objects.equals(previousZoneId, zoneId)) {
+    public void changeFloor(UUID actorId, UUID userId, UUID previousFloorId, UUID floorId) {
+        if (Objects.equals(previousFloorId, floorId)) {
             return;
         }
 
-        jdbc.sql("UPDATE users SET primary_zone_id = :zoneId WHERE id = :userId")
+        jdbc.sql("UPDATE users SET floor_id = :floorId WHERE id = :userId")
                 .param("userId", userId)
-                .param("zoneId", zoneId, Types.OTHER)
+                .param("floorId", floorId, Types.OTHER)
                 .update();
 
         jdbc.sql("""
                 INSERT INTO audit_events (event_type, actor_user_id, subject_user_id, details)
-                VALUES ('USER_PRIMARY_ZONE_CHANGED', :actorId, :userId,
+                VALUES ('USER_FLOOR_CHANGED', :actorId, :userId,
                         jsonb_build_object(
-                            'previousZoneId', CAST(:previousZoneId AS uuid),
-                            'zoneId', CAST(:zoneId AS uuid)
+                            'previousFloorId', CAST(:previousFloorId AS uuid),
+                            'floorId', CAST(:floorId AS uuid)
                         ))
                 """)
                 .param("actorId", actorId)
                 .param("userId", userId)
-                .param("previousZoneId", previousZoneId, Types.OTHER)
-                .param("zoneId", zoneId, Types.OTHER)
+                .param("previousFloorId", previousFloorId, Types.OTHER)
+                .param("floorId", floorId, Types.OTHER)
                 .update();
     }
 

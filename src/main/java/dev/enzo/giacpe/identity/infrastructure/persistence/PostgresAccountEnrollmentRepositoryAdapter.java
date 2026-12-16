@@ -58,6 +58,7 @@ public class PostgresAccountEnrollmentRepositoryAdapter implements AccountEnroll
                 WHERE invitation.user_id = :userId
                   AND account.id = invitation.user_id
                   AND account.activation_status = 'PENDING'
+                  AND NOT account.archived
                   AND invitation.consumed_at IS NULL
                   AND invitation.expires_at <= clock_timestamp()
                 RETURNING invitation.expires_at

@@ -67,6 +67,22 @@ public class CameraService {
                 actorId, before, new Camera(id, technicalReference.strip(), status, zoneId, before.videoReference())));
     }
 
+    public Optional<Camera> changeStatus(UUID id, CameraStatus status) {
+        UUID actorId = administrator.currentId();
+        return cameras.findByIdForUpdate(id).map(before -> saveChange(actorId, before,
+                new Camera(id, before.technicalReference(), status, before.zoneId(), before.videoReference())));
+    }
+
+    public void archive(UUID id) {
+        UUID actorId = administrator.currentId();
+        Camera before = cameras.findByIdForUpdate(id)
+                .orElseThrow(() -> new ApplicationException(Kind.NOT_FOUND, "Camera not found"));
+        Camera inactive = saveChange(actorId, before, new Camera(id, before.technicalReference(),
+                CameraStatus.INACTIVE, before.zoneId(), before.videoReference()));
+        cameras.archive(id);
+        cameras.appendAuditEvent("CAMERA_ARCHIVED", actorId, before, inactive);
+    }
+
     public Optional<Camera> configureVideoSource(UUID id, String videoReference) {
         UUID actorId = administrator.currentId();
         String reference = videoReference == null ? null : videoReference.strip();
@@ -106,9 +122,6 @@ public class CameraService {
     private void validateZone(Camera camera) {
         UUID zoneId = camera.zoneId();
         if (zoneId == null) {
-            if (camera.status() == CameraStatus.ACTIVE) {
-                throw new ApplicationException(Kind.INVALID_INPUT, "An active camera requires a zone");
-            }
             return;
         }
 

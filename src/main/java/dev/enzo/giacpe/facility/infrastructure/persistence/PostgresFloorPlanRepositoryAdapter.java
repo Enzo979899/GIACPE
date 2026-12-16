@@ -104,6 +104,12 @@ public class PostgresFloorPlanRepositoryAdapter implements FloorPlanRepository {
     }
 
     @Override
+    public boolean hasAssignedOfficers(UUID floorId) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM users WHERE floor_id = :id)")
+                .param("id", floorId).query(Boolean.class).single();
+    }
+
+    @Override
     public void archiveFloor(UUID id) {
         jdbc.sql("UPDATE floors SET archived = TRUE, enabled = FALSE, plan_id = NULL WHERE id = :id")
                 .param("id", id).update();
@@ -118,9 +124,10 @@ public class PostgresFloorPlanRepositoryAdapter implements FloorPlanRepository {
     public List<Position> positions(UUID planId, Target target) {
         String column = targetColumn(target);
         return jdbc.sql("""
-                SELECT %1$s AS target_id, x, y FROM floor_plan_positions
-                WHERE plan_id = :planId AND %1$s IS NOT NULL ORDER BY %1$s
-                """.formatted(column)).param("planId", planId).query(Position.class).list();
+                SELECT p.%1$s AS target_id, p.x, p.y FROM floor_plan_positions p
+                JOIN %2$s t ON t.id = p.%1$s
+                WHERE p.plan_id = :planId %3$s ORDER BY p.%1$s
+                """.formatted(column, targetTable(target), target == Target.CAMERA ? "AND NOT t.archived" : "")).param("planId", planId).query(Position.class).list();
     }
 
     @Override
@@ -135,7 +142,8 @@ public class PostgresFloorPlanRepositoryAdapter implements FloorPlanRepository {
 
     @Override
     public Optional<TargetStatus> lockTarget(UUID targetId, Target target) {
-        return jdbc.sql("SELECT status FROM " + targetTable(target) + " WHERE id = :id FOR SHARE")
+        String activeRecord = target == Target.CAMERA ? " AND NOT archived" : "";
+        return jdbc.sql("SELECT status FROM " + targetTable(target) + " WHERE id = :id" + activeRecord + " FOR SHARE")
                 .param("id", targetId).query(String.class).optional().map(TargetStatus::valueOf);
     }
 
@@ -165,7 +173,8 @@ public class PostgresFloorPlanRepositoryAdapter implements FloorPlanRepository {
                 SELECT EXISTS (
                     SELECT 1 FROM floor_plan_positions candidate
                     JOIN floor_plan_positions existing
-                        ON candidate.camera_id = existing.camera_id OR candidate.zone_id = existing.zone_id
+                        ON candidate.camera_id = existing.camera_id
+                    JOIN cameras c ON c.id = candidate.camera_id AND NOT c.archived
                     JOIN floors f ON f.plan_id = existing.plan_id
                     WHERE candidate.plan_id = :planId AND f.enabled AND f.id <> :floorId
                 )
