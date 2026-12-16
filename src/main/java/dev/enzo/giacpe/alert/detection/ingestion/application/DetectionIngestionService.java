@@ -18,6 +18,7 @@ import dev.enzo.giacpe.shared.application.ApplicationException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Objects;
 import java.util.UUID;
 
 import static dev.enzo.giacpe.alert.detection.ingestion.domain.model.DetectionEvent.Kind.*;
@@ -122,7 +123,7 @@ public class DetectionIngestionService implements DetectionIngestion {
         if (!camera.active()) {
             throw new ApplicationException(FORBIDDEN, "The camera is inactive");
         }
-        if (!event.zoneId().equals(camera.zoneId())) {
+        if (event.zoneId() != null && !event.zoneId().equals(camera.zoneId())) {
             throw new ApplicationException(INVALID_INPUT, "The zone does not match the camera's active zone");
         }
 
@@ -141,7 +142,7 @@ public class DetectionIngestionService implements DetectionIngestion {
     }
 
     private Receipt continueTracking(DetectionEvent event, AcceptedEvent latest, Instant receivedAt, Capture capture) {
-        if (!event.cameraId().equals(latest.event().cameraId()) || !event.zoneId().equals(latest.event().zoneId())) {
+        if (!event.cameraId().equals(latest.event().cameraId()) || !Objects.equals(event.zoneId(), latest.event().zoneId())) {
             throw new ApplicationException(FORBIDDEN, "The camera and zone must match the situation's origin");
         }
 
@@ -180,7 +181,7 @@ public class DetectionIngestionService implements DetectionIngestion {
 
     private void validate(DetectionEvent event) {
         if (event.eventId() == null || event.situationId() == null || event.kind() == null
-                || event.sequence() < 1 || event.cameraId() == null || event.zoneId() == null
+                || event.sequence() < 1 || event.cameraId() == null
                 || event.detectionType() == null || event.detectionType().isBlank()
                 || event.detectionType().length() > 255 || event.detectionType().indexOf(0) >= 0
                 || event.detectedAt() == null) {
