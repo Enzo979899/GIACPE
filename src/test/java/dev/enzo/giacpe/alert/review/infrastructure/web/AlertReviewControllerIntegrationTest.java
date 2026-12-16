@@ -139,7 +139,7 @@ class AlertReviewControllerIntegrationTest {
                 .andExpect(jsonPath("$[0].type").value("ALERT"))
                 .andExpect(jsonPath("$[0].status").value("PENDING"))
                 .andExpect(jsonPath("$[0].cameraId").value(cameraId.toString()))
-                .andExpect(jsonPath("$[0].zoneId").value(zoneId.toString()));
+                .andExpect(jsonPath("$[0].zoneId").doesNotExist());
 
         UUID incident = confirm(newer, manager);
         mvc.perform(post(ALERTS + "/{id}/discard", discarded).session(admin).with(csrf()))
@@ -189,15 +189,13 @@ class AlertReviewControllerIntegrationTest {
                 .andExpect(jsonPath("$[0].id").value(later.toString()));
         mvc.perform(get(dashboard).session(manager)
                         .param("type", "ALERT").param("status", "PENDING").param("priority", "LOW")
-                        .param("zoneId", zoneId.toString()).param("cameraId", cameraId.toString())
+                        .param("cameraId", cameraId.toString())
                         .param("from", "2026-04-01T08:00:00Z").param("to", "2026-04-02T08:00:00Z"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].id").value(earlier.toString()));
-        for (String filter : List.of("zoneId", "cameraId")) {
-            mvc.perform(get(dashboard).session(manager).param(filter, UUID.randomUUID().toString()))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
-        }
+        mvc.perform(get(dashboard).session(manager).param("cameraId", UUID.randomUUID().toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
         mvc.perform(get(dashboard).session(manager).param("to", "2026-04-02T08:00:00Z"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
         mvc.perform(get(dashboard).session(manager).param("priority", "UNKNOWN"))
@@ -258,7 +256,7 @@ class AlertReviewControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].total").value(1))
                 .andExpect(jsonPath("$[0].maxPriority").value("MEDIUM"))
-                .andExpect(jsonPath("$[0].members[0].zoneId").value(zoneId.toString()));
+                .andExpect(jsonPath("$[0].members[0].zoneId").doesNotExist());
         mvc.perform(exceptionalClosure(incident, login(UserRole.GLOBAL_ADMIN), "Situation controlled").with(csrf()))
                 .andExpect(status().isNoContent());
         mvc.perform(get(markers).session(manager))
@@ -322,7 +320,7 @@ class AlertReviewControllerIntegrationTest {
         mvc.perform(get(ALERTS + "/{id}", id).session(admin))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.alert.cameraId").value(cameraId.toString()))
-                .andExpect(jsonPath("$.alert.zoneId").value(zoneId.toString()))
+                .andExpect(jsonPath("$.alert.zoneId").doesNotExist())
                 .andExpect(jsonPath("$.alert.maxPriority").value("HIGH"))
                 .andExpect(jsonPath("$.alert.evidenceAvailable").value(true))
                 .andExpect(jsonPath("$.history[0].description").value("Tracking interrupted"));
@@ -351,7 +349,7 @@ class AlertReviewControllerIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.alertId").value(id.toString()))
                 .andExpect(jsonPath("$.cameraId").value(cameraId.toString()))
-                .andExpect(jsonPath("$.zoneId").value(zoneId.toString()))
+                .andExpect(jsonPath("$.zoneId").doesNotExist())
                 .andExpect(jsonPath("$.maxPriority").value("HIGH"))
                 .andExpect(jsonPath("$.status").value("OPEN"));
         mvc.perform(get(ALERTS).session(manager)).andExpect(jsonPath("$.length()").value(0));
@@ -580,7 +578,7 @@ class AlertReviewControllerIntegrationTest {
 
             mvc.perform(get("/api/incidents/{id}", incident).session(officer))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.zoneId").value(zoneId.toString()));
+                    .andExpect(jsonPath("$.zoneId").doesNotExist());
             mvc.perform(get("/api/incidents").session(officer))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.length()").value(1))
