@@ -20,6 +20,6 @@ public class FacilityDetectionCameraLookupAdapter implements DetectionCameraLook
     @Override
     public Optional<Origin> lockById(UUID cameraId) {
         return cameras.findByIdForUpdate(cameraId)
-                .map(camera -> new Origin(camera.zoneId(), camera.status() == CameraStatus.ACTIVE));
+                .map(camera -> new Origin(camera.status() == CameraStatus.ACTIVE));
     }
 }

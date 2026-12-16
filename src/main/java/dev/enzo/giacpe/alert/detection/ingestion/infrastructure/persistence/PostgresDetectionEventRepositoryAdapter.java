@@ -22,7 +22,7 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
     private static final int SITUATION_LOCK_NAMESPACE = 2;
 
     private static final String SELECT_EVENT = """
-            SELECT event_id, situation_id, kind, sequence, alert_id, camera_id, zone_id,
+            SELECT event_id, situation_id, kind, sequence, alert_id, camera_id,
                    detection_type, priority, detected_at, received_at, official_priority, end_reason, recovered, previous_max_priority
             FROM detection_events
             """;
@@ -34,7 +34,6 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
                     DetectionEvent.Kind.valueOf(row.getString("kind")),
                     row.getLong("sequence"),
                     row.getObject("camera_id", UUID.class),
-                    row.getObject("zone_id", UUID.class),
                     row.getString("detection_type"),
                     readPriority(row.getString("priority")),
                     row.getObject("detected_at", OffsetDateTime.class).toInstant(),
@@ -77,10 +76,10 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
     @Override
     public void insertStart(AcceptedEvent accepted, Alert alert, Alert.HistoryEntry history) {
         jdbc.sql("""
-                INSERT INTO alerts (id, camera_id, zone_id, detected_at, detection_type, max_priority,
+                INSERT INTO alerts (id, camera_id, detected_at, detection_type, max_priority,
                                     status, evidence_available)
-                VALUES (:id, :camera, :zone, :detected, :type, :priority, :status, :evidence)
-                """).param("id", alert.id()).param("camera", alert.cameraId()).param("zone", alert.zoneId())
+                VALUES (:id, :camera, :detected, :type, :priority, :status, :evidence)
+                """).param("id", alert.id()).param("camera", alert.cameraId())
                 .param("detected", alert.detectedAt().atOffset(ZoneOffset.UTC)).param("type", alert.detectionType())
                 .param("priority", alert.maxPriority().name()).param("status", alert.status().name())
                 .param("evidence", alert.evidenceAvailable()).update();
@@ -99,14 +98,14 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
         DetectionEvent event = accepted.event();
         jdbc.sql("""
                 INSERT INTO detection_events (event_id, situation_id, kind, sequence, alert_id, camera_id,
-                                              zone_id, detection_type, priority, detected_at, received_at,
+                                              detection_type, priority, detected_at, received_at,
                                               official_priority, end_reason, recovered, previous_max_priority)
                 VALUES (:event, :situation, :kind, :sequence, :alert, :camera,
-                        :zone, :type, :priority, :detected, :received, :officialPriority, :endReason,
+                        :type, :priority, :detected, :received, :officialPriority, :endReason,
                         :recovered, :previousMaxPriority)
                 """).param("event", event.eventId()).param("situation", event.situationId())
                 .param("kind", event.kind().name()).param("sequence", event.sequence()).param("alert", accepted.alertId())
-                .param("camera", event.cameraId()).param("zone", event.zoneId()).param("type", event.detectionType())
+                .param("camera", event.cameraId()).param("type", event.detectionType())
                 .param("priority", priorityName(event.reportedPriority())).param("detected", event.detectedAt().atOffset(ZoneOffset.UTC))
                 .param("received", accepted.receivedAt().atOffset(ZoneOffset.UTC))
                 .param("officialPriority", priorityName(accepted.officialPriority()))

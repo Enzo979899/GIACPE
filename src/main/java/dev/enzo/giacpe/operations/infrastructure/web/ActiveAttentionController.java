@@ -29,11 +29,10 @@ class ActiveAttentionController {
             @RequestParam(required = false) ActiveAttentionEntry.Type type,
             @RequestParam(required = false) Priority priority,
             @RequestParam(required = false) ActiveAttentionEntry.Status status,
-            @RequestParam(required = false) UUID zoneId,
             @RequestParam(required = false) UUID cameraId,
             @RequestParam(required = false) Instant from,
             @RequestParam(required = false) Instant to) {
-        var filter = new ActiveAttentionFilter(type, priority, status, zoneId, cameraId, from, to);
+        var filter = new ActiveAttentionFilter(type, priority, status, cameraId, from, to);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(attention.list(filter).stream().map(ActiveAttentionResponse::from).toList());
     }

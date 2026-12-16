@@ -7,5 +7,5 @@ public interface DetectionCameraLookup {
 
     Optional<Origin> lockById(UUID cameraId);
 
-    record Origin(UUID zoneId, boolean active) {}
+    record Origin(boolean active) {}
 }
