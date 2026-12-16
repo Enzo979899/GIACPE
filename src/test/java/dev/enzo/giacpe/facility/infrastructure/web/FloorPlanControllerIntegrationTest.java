@@ -133,16 +133,10 @@ class FloorPlanControllerIntegrationTest {
         UUID secondPlan = upload(admin);
         UUID zone = UUID.randomUUID();
         UUID camera = UUID.randomUUID();
-        jdbc.sql("INSERT INTO zones (id, name, status) VALUES (:id, 'Plan test zone', 'ACTIVE')")
-                .param("id", zone).update();
         jdbc.sql("""
-                INSERT INTO cameras (id, technical_reference, status, zone_id)
-                VALUES (:id, :reference, 'ACTIVE', :zone)
-                """).param("id", camera).param("reference", camera.toString()).param("zone", zone).update();
-
-        jdbc.sql("""
-                INSERT INTO floor_plan_positions (plan_id, zone_id, x, y) VALUES (:plan, :zone, 0.5, 0.5)
-                """).param("plan", current).param("zone", zone).update();
+                INSERT INTO cameras (id, technical_reference, status)
+                VALUES (:id, :reference, 'ACTIVE')
+                """).param("id", camera).param("reference", camera.toString()).update();
         place(admin, current, "cameras", camera, "{\"x\":0.25,\"y\":0.75}").andExpect(status().isOk());
         publish(admin, firstFloor, current).andExpect(status().isOk());
         place(admin, current, "zones", zone, "{\"x\":0.5,\"y\":0.5}").andExpect(status().isForbidden());
@@ -172,9 +166,6 @@ class FloorPlanControllerIntegrationTest {
                 .andExpect(status().isNoContent());
         mockMvc.perform(get("/api/cameras/{id}", camera).session(admin))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACTIVE"));
-        assertEquals(1, jdbc.sql("""
-                SELECT count(*) FROM floor_plan_positions WHERE plan_id = :plan AND zone_id = :zone
-                """).param("plan", current).param("zone", zone).query(Integer.class).single());
         assertEquals(3, jdbc.sql("""
                 SELECT count(*) FROM audit_events
                 WHERE subject_floor_plan_id = :id AND event_type = 'FLOOR_PLAN_POSITION_CHANGED'

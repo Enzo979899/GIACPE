@@ -73,7 +73,6 @@ class AlertReviewControllerIntegrationTest {
     @MockitoSpyBean private AlertReviewRepository reviews;
     @MockitoSpyBean private IncidentActivationRepository activations;
 
-    private final UUID zoneId = UUID.randomUUID();
     private final UUID cameraId = UUID.randomUUID();
     private final UUID otherCameraId = UUID.randomUUID();
     private final List<UUID> alerts = new ArrayList<>();
@@ -81,16 +80,14 @@ class AlertReviewControllerIntegrationTest {
 
     @BeforeEach
     void createOrigin() {
-        jdbc.sql("INSERT INTO zones (id, name, status) VALUES (:id, 'North', 'ACTIVE')")
-                .param("id", zoneId).update();
         createCamera(cameraId);
     }
 
     private void createCamera(UUID id) {
         jdbc.sql("""
-                INSERT INTO cameras (id, technical_reference, status, zone_id)
-                VALUES (:id, :reference, 'ACTIVE', :zone)
-                """).param("id", id).param("reference", id.toString()).param("zone", zoneId).update();
+                INSERT INTO cameras (id, technical_reference, status)
+                VALUES (:id, :reference, 'ACTIVE')
+                """).param("id", id).param("reference", id.toString()).update();
     }
 
     @AfterEach
@@ -109,11 +106,10 @@ class AlertReviewControllerIntegrationTest {
                     DELETE FROM alerts WHERE id = :id
                     """).param("id", alert).update();
         }
-        jdbc.sql("DELETE FROM audit_events WHERE subject_camera_id IN (:camera, :other) OR subject_zone_id = :zone")
-                .param("camera", cameraId).param("other", otherCameraId).param("zone", zoneId).update();
+        jdbc.sql("DELETE FROM audit_events WHERE subject_camera_id IN (:camera, :other)")
+                .param("camera", cameraId).param("other", otherCameraId).update();
         jdbc.sql("DELETE FROM cameras WHERE id IN (:id, :other)")
                 .param("id", cameraId).param("other", otherCameraId).update();
-        jdbc.sql("DELETE FROM zones WHERE id = :id").param("id", zoneId).update();
         for (UUID reviewer : reviewers) {
             jdbc.sql("DELETE FROM audit_events WHERE subject_user_id = :id OR actor_user_id = :id")
                     .param("id", reviewer).update();
@@ -247,7 +243,7 @@ class AlertReviewControllerIntegrationTest {
                 .andExpect(jsonPath("$[0].members[0].responsibleOfficerId").value(officerId.toString()));
         mvc.perform(get("/api/incidents/{id}", incident).session(officer)).andExpect(status().isOk());
 
-        jdbc.sql("UPDATE cameras SET zone_id = NULL, status = 'INACTIVE' WHERE id = :id")
+        jdbc.sql("UPDATE cameras SET status = 'INACTIVE' WHERE id = :id")
                 .param("id", cameraId).update();
         jdbc.sql("UPDATE incidents SET max_priority = 'MEDIUM' WHERE id = :id").param("id", incident).update();
         mvc.perform(post(ALERTS + "/{id}/discard", high).session(manager).with(csrf()))
@@ -342,7 +338,7 @@ class AlertReviewControllerIntegrationTest {
         UUID id = pending(true);
         MockHttpSession manager = login(UserRole.MANAGER);
         UUID managerId = reviewers.getFirst();
-        jdbc.sql("UPDATE cameras SET zone_id = NULL, status = 'INACTIVE' WHERE id = :id")
+        jdbc.sql("UPDATE cameras SET status = 'INACTIVE' WHERE id = :id")
                 .param("id", cameraId).update();
 
         mvc.perform(post(ALERTS + "/{id}/confirmation", id).session(manager).with(csrf()))
@@ -547,17 +543,17 @@ class AlertReviewControllerIntegrationTest {
     }
 
     @Test
-    void centralAssignsOfficerAcrossZonesAndOnlyTheAssigneeCanRead() throws Exception {
+    void centralAssignsOfficerAndOnlyTheAssigneeCanRead() throws Exception {
         MockHttpSession manager = login(UserRole.MANAGER);
         MockHttpSession officer = login(UserRole.FIELD_OFFICER);
         UUID officerId = reviewers.getLast();
         MockHttpSession other = login(UserRole.FIELD_OFFICER);
-        UUID primaryZone = UUID.randomUUID();
-        jdbc.sql("INSERT INTO zones (id, name, status) VALUES (:id, 'South', 'ACTIVE')")
-                .param("id", primaryZone).update();
+        UUID floorId = UUID.randomUUID();
+        jdbc.sql("INSERT INTO floors (id, name) VALUES (:id, 'South')")
+                .param("id", floorId).update();
         try {
-            jdbc.sql("UPDATE users SET primary_zone_id = :zone WHERE id = :id")
-                    .param("zone", primaryZone).param("id", officerId).update();
+            jdbc.sql("UPDATE users SET floor_id = :floor WHERE id = :id")
+                    .param("floor", floorId).param("id", officerId).update();
             UUID incident = confirm(pending(true), manager);
             UUID unassigned = confirm(pending(true), manager);
 
@@ -593,7 +589,7 @@ class AlertReviewControllerIntegrationTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.responsibleOfficerId").value(officerId.toString()));
 
-            assertEquals(primaryZone, jdbc.sql("SELECT primary_zone_id FROM users WHERE id = :id")
+            assertEquals(floorId, jdbc.sql("SELECT floor_id FROM users WHERE id = :id")
                     .param("id", officerId).query(UUID.class).single());
             assertEquals(1, jdbc.sql("""
                     SELECT count(*) FROM audit_events
@@ -603,8 +599,8 @@ class AlertReviewControllerIntegrationTest {
                     """).param("incident", incident).param("actor", reviewers.getFirst())
                     .param("officer", officerId.toString()).query(Integer.class).single());
         } finally {
-            jdbc.sql("UPDATE users SET primary_zone_id = NULL WHERE id = :id").param("id", officerId).update();
-            jdbc.sql("DELETE FROM zones WHERE id = :id").param("id", primaryZone).update();
+            jdbc.sql("UPDATE users SET floor_id = NULL WHERE id = :id").param("id", officerId).update();
+            jdbc.sql("DELETE FROM floors WHERE id = :id").param("id", floorId).update();
         }
     }
 
@@ -1044,18 +1040,18 @@ class AlertReviewControllerIntegrationTest {
         UUID start = UUID.randomUUID();
         jdbc.sql("""
                 INSERT INTO detection_events (event_id, situation_id, kind, sequence, alert_id, camera_id,
-                    zone_id, detection_type, detected_at, received_at, official_priority)
-                VALUES (:start, :start, 'INICIO', 1, :alert, :camera, :zone, 'MOTION',
+                    detection_type, detected_at, received_at, official_priority)
+                VALUES (:start, :start, 'INICIO', 1, :alert, :camera, 'MOTION',
                     '2026-01-01T10:00:00Z', '2026-01-01T10:30:00Z', 'LOW')
                 """).param("start", start).param("alert", alert).param("camera", cameraId)
-                .param("zone", zoneId).update();
+                .update();
         jdbc.sql("""
                 INSERT INTO detection_events (event_id, situation_id, kind, sequence, alert_id, camera_id,
-                    zone_id, detection_type, priority, detected_at, received_at, official_priority, recovered, previous_max_priority)
-                VALUES (:event, :start, 'ACTUALIZACION', 2, :alert, :camera, :zone, 'MOTION', 'LOW',
+                    detection_type, priority, detected_at, received_at, official_priority, recovered, previous_max_priority)
+                VALUES (:event, :start, 'ACTUALIZACION', 2, :alert, :camera, 'MOTION', 'LOW',
                     '2026-01-01T10:00:00Z', '2026-01-01T11:00:00Z', 'HIGH', TRUE, 'LOW')
                 """).param("event", event).param("start", start).param("alert", alert).param("camera", cameraId)
-                .param("zone", zoneId).update();
+                .update();
         mvc.perform(assign(incident, assignedId, manager).with(csrf())).andExpect(status().isOk());
         mvc.perform(post(ACTIVATION, incident).session(manager).with(csrf())).andExpect(status().isOk());
         mvc.perform(submission(incident, assigned).with(csrf())).andExpect(status().isCreated());
@@ -1068,18 +1064,16 @@ class AlertReviewControllerIntegrationTest {
                 .andExpect(status().isNoContent());
         jdbc.sql("""
                 INSERT INTO detection_events (event_id, situation_id, kind, sequence, alert_id, camera_id,
-                    zone_id, detection_type, detected_at, received_at, official_priority, end_reason)
-                VALUES (:event, :start, 'FIN_SEGUIMIENTO', 3, :alert, :camera, :zone, 'MOTION',
+                    detection_type, detected_at, received_at, official_priority, end_reason)
+                VALUES (:event, :start, 'FIN_SEGUIMIENTO', 3, :alert, :camera, 'MOTION',
                     '2026-01-01T10:01:00Z', clock_timestamp(), 'HIGH', 'FIN_SOLICITADO')
                 """).param("event", UUID.randomUUID()).param("start", start).param("alert", alert)
-                .param("camera", cameraId).param("zone", zoneId).update();
+                .param("camera", cameraId).update();
         mvc.perform(put("/api/cameras/{id}", cameraId).session(admin).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("""
-                                {"technicalReference":"%s","status":"INACTIVE","zoneId":null}
+                                {"technicalReference":"%s","status":"INACTIVE"}
                                 """.formatted(cameraId)))
                 .andExpect(status().isOk());
-        jdbc.sql("UPDATE zones SET status = 'INACTIVE' WHERE id = :id")
-                .param("id", zoneId).update();
         assertEquals(1, jdbc.sql("""
                 SELECT count(*) FROM audit_events WHERE actor_user_id = :actor AND occurred_at IS NOT NULL
                   AND subject_camera_id = :camera AND event_type = 'CAMERA_DEACTIVATED'
@@ -1093,7 +1087,7 @@ class AlertReviewControllerIntegrationTest {
                 .andExpect(jsonPath("$.maxPriority").value("HIGH"))
                 .andExpect(jsonPath("$.incidentId").value(incident.toString()))
                 .andExpect(jsonPath("$.cameraId").value(cameraId.toString()))
-                .andExpect(jsonPath("$.zoneId").value(zoneId.toString()))
+                .andExpect(jsonPath("$.zoneId").doesNotExist())
                 .andExpect(jsonPath("$.entries[0].eventId").value(start.toString()))
                 .andExpect(jsonPath("$.entries[0].recovered").doesNotExist())
                 .andExpect(jsonPath("$.entries[1].eventId").value(event.toString()))
@@ -1604,9 +1598,9 @@ class AlertReviewControllerIntegrationTest {
     private UUID pending(boolean evidenceAvailable) {
         UUID id = UUID.randomUUID();
         jdbc.sql("""
-                INSERT INTO alerts (id, camera_id, zone_id, detected_at, detection_type, max_priority, evidence_available)
-                VALUES (:id, :camera, :zone, clock_timestamp(), 'test-detection', 'HIGH', :evidence)
-                """).param("id", id).param("camera", cameraId).param("zone", zoneId)
+                INSERT INTO alerts (id, camera_id, detected_at, detection_type, max_priority, evidence_available)
+                VALUES (:id, :camera, clock_timestamp(), 'test-detection', 'HIGH', :evidence)
+                """).param("id", id).param("camera", cameraId)
                 .param("evidence", evidenceAvailable).update();
         alerts.add(id);
         return id;
@@ -1639,10 +1633,10 @@ class AlertReviewControllerIntegrationTest {
 
     private void insertIncident(UUID alertId) {
         jdbc.sql("""
-                INSERT INTO incidents (id, alert_id, camera_id, zone_id, max_priority, status)
-                VALUES (:id, :alert, :camera, :zone, 'HIGH', 'OPEN')
+                INSERT INTO incidents (id, alert_id, camera_id, max_priority, status)
+                VALUES (:id, :alert, :camera, 'HIGH', 'OPEN')
                 """).param("id", UUID.randomUUID()).param("alert", alertId).param("camera", cameraId)
-                .param("zone", zoneId).update();
+                .update();
     }
 
     private int incidentCount(UUID id) {
