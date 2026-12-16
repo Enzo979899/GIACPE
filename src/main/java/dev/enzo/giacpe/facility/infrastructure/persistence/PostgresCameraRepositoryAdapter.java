@@ -16,7 +16,7 @@ import java.util.UUID;
 @Repository
 public class PostgresCameraRepositoryAdapter implements CameraRepository {
 
-    private static final String SELECT_CAMERA = "SELECT id, technical_reference, status, zone_id, video_reference FROM cameras";
+    private static final String SELECT_CAMERA = "SELECT id, technical_reference, status, zone_id, video_reference FROM cameras WHERE NOT archived";
     private static final RowMapper<Camera> CAMERA_MAPPER = (row, index) -> new Camera(
             row.getObject("id", UUID.class), row.getString("technical_reference"),
             CameraStatus.valueOf(row.getString("status")), row.getObject("zone_id", UUID.class),
@@ -36,20 +36,14 @@ public class PostgresCameraRepositoryAdapter implements CameraRepository {
 
     @Override
     public Optional<Camera> findById(UUID id) {
-        return jdbc.sql(SELECT_CAMERA + " WHERE id = :id")
+        return jdbc.sql(SELECT_CAMERA + " AND id = :id")
                 .param("id", id).query(CAMERA_MAPPER).optional();
     }
 
     @Override
     public Optional<Camera> findByIdForUpdate(UUID id) {
-        return jdbc.sql(SELECT_CAMERA + " WHERE id = :id FOR UPDATE")
+        return jdbc.sql(SELECT_CAMERA + " AND id = :id FOR UPDATE")
                 .param("id", id).query(CAMERA_MAPPER).optional();
-    }
-
-    @Override
-    public boolean existsActiveByZoneId(UUID zoneId) {
-        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM cameras WHERE zone_id = :zoneId AND status = 'ACTIVE')")
-                .param("zoneId", zoneId).query(Boolean.class).single();
     }
 
     @Override
@@ -67,6 +61,11 @@ public class PostgresCameraRepositoryAdapter implements CameraRepository {
                     zone_id = :zoneId, video_reference = :videoReference
                 WHERE id = :id
                 """, camera);
+    }
+
+    @Override
+    public void archive(UUID id) {
+        jdbc.sql("UPDATE cameras SET archived = TRUE WHERE id = :id").param("id", id).update();
     }
 
     private void save(String sql, Camera camera) {
