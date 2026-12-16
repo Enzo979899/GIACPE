@@ -34,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -47,7 +48,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class CameraControllerIntegrationTest {
 
     private static final String CAMERAS = "/api/cameras";
-    private static final String ZONES = "/api/zones";
     private static final String PASSWORD = "SecurePassword123!";
 
     @Autowired
@@ -85,17 +85,10 @@ class CameraControllerIntegrationTest {
         }
     }
 
-    private ResultActions deactivateZone(MockHttpSession admin, UUID zoneId)
-            throws Exception {
-        return mockMvc.perform(put(ZONES + "/{id}/deactivation", zoneId).session(admin).with(csrf()));
-    }
-
-    private UUID createZone(MockHttpSession admin, String name) throws Exception {
-        String location = mockMvc.perform(post(ZONES).session(admin).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"%s\"}".formatted(name)))
-                .andExpect(status().isCreated()).andReturn().getResponse().getHeader("Location");
-        assertNotNull(location);
-        UUID id = UUID.fromString(location.substring((ZONES + "/").length()));
+    private UUID createZone(String name) {
+        UUID id = UUID.randomUUID();
+        jdbc.sql("INSERT INTO zones (id, name, status) VALUES (:id, :name, 'ACTIVE')")
+                .param("id", id).param("name", name).update();
         zoneIds.add(id);
         return id;
     }
@@ -202,7 +195,7 @@ class CameraControllerIntegrationTest {
         MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
         MockHttpSession manager = login(UserRole.MANAGER);
         MockHttpSession officer = login(UserRole.FIELD_OFFICER);
-        UUID zoneId = createZone(admin, "North stand");
+        UUID zoneId = createZone("North stand");
         UUID cameraId = createCamera(admin, "north-01", "ACTIVE", zoneId);
 
         mockMvc.perform(get(CAMERAS)).andExpect(status().isUnauthorized());
@@ -229,15 +222,39 @@ class CameraControllerIntegrationTest {
     }
 
     @Test
-    void shouldRequireAnActiveZoneAndAUniqueTechnicalReference() throws Exception {
+    void canActivateAndArchiveACameraWithoutAZone() throws Exception {
         MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
-        UUID zoneId = createZone(admin, "North stand");
-        UUID inactiveZoneId = createZone(admin, "South stand");
-        deactivateZone(admin, inactiveZoneId).andExpect(status().isNoContent());
+        MockHttpSession manager = login(UserRole.MANAGER);
+        UUID id = createCamera(admin, "no-zone", "ACTIVE", null);
+        mockMvc.perform(put(CAMERAS + "/{id}/status", id).session(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"status":"INACTIVE"}
+                                """))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("INACTIVE"));
+        mockMvc.perform(put(CAMERAS + "/{id}/status", id).session(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"status":"ACTIVE"}
+                                """))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACTIVE"));
+        mockMvc.perform(delete(CAMERAS + "/{id}", id).session(manager).with(csrf()))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(delete(CAMERAS + "/{id}", id).session(admin).with(csrf()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get(CAMERAS + "/{id}", id).session(admin)).andExpect(status().isNotFound());
+        assertEquals(true, jdbc.sql("SELECT archived FROM cameras WHERE id = :id")
+                .param("id", id).query(Boolean.class).single());
+    }
+
+    @Test
+    void shouldValidateOptionalZonesAndRequireAUniqueTechnicalReference() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        UUID zoneId = createZone("North stand");
+        UUID inactiveZoneId = createZone("South stand");
+        jdbc.sql("UPDATE zones SET status = 'INACTIVE' WHERE id = :id")
+                .param("id", inactiveZoneId).update();
 
         assertCreateStatus(admin, " ", "ACTIVE", zoneId, 400);
         assertCreateStatus(admin, "north-01", "UNKNOWN", zoneId, 400);
-        assertCreateStatus(admin, "north-01", "ACTIVE", null, 400);
         assertCreateStatus(admin, "north-01", "ACTIVE", UUID.randomUUID(), 404);
         assertCreateStatus(admin, "north-01", "ACTIVE", inactiveZoneId, 409);
 
@@ -262,7 +279,7 @@ class CameraControllerIntegrationTest {
         assertThrows(DataIntegrityViolationException.class, () -> jdbc.sql("""
                 UPDATE cameras SET zone_id = :zoneId WHERE id = :id
                 """).param("zoneId", inactiveZoneId).param("id", firstId).update());
-        assertThrows(DataIntegrityViolationException.class, () -> jdbc.sql("""
+        assertEquals(1, jdbc.sql("""
                 UPDATE cameras SET zone_id = NULL WHERE id = :id
                 """).param("id", firstId).update());
         assertThrows(DataIntegrityViolationException.class, () -> jdbc.sql("""
@@ -271,31 +288,11 @@ class CameraControllerIntegrationTest {
     }
 
     @Test
-    void shouldBlockZoneDeactivationUntilItsCamerasAreInactiveOrReassigned() throws Exception {
-        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
-        UUID zoneId = createZone(admin, "North stand");
-        UUID destinationId = createZone(admin, "South stand");
-        UUID firstId = createCamera(admin, "north-01", "ACTIVE", zoneId);
-        UUID secondId = createCamera(admin, "north-02", "ACTIVE", zoneId);
-
-        deactivateZone(admin, zoneId).andExpect(status().isConflict());
-        updateCamera(admin, firstId, "north-01", "INACTIVE", zoneId);
-        deactivateZone(admin, zoneId).andExpect(status().isConflict());
-        updateCamera(admin, secondId, "north-02", "ACTIVE", destinationId);
-        deactivateZone(admin, zoneId).andExpect(status().isNoContent());
-
-        mockMvc.perform(get(CAMERAS + "/{id}", firstId).session(admin))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("INACTIVE"))
-                .andExpect(jsonPath("$.zoneId").value(zoneId.toString()));
-    }
-
-    @Test
     @Transactional
     void shouldPreserveCapturedOriginsAndAuditEachCameraChangeOnce() throws Exception {
         MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
-        UUID originalZoneId = createZone(admin, "North stand");
-        UUID newZoneId = createZone(admin, "South stand");
+        UUID originalZoneId = createZone("North stand");
+        UUID newZoneId = createZone("South stand");
         UUID cameraId = createCamera(admin, "north-01", "ACTIVE", originalZoneId);
 
         jdbc.sql("""
@@ -315,7 +312,8 @@ class CameraControllerIntegrationTest {
 
         updateCamera(admin, cameraId, "south-01", "ACTIVE", newZoneId);
         updateCamera(admin, cameraId, "south-01", "ACTIVE", newZoneId);
-        deactivateZone(admin, originalZoneId).andExpect(status().isNoContent());
+        jdbc.sql("UPDATE zones SET status = 'INACTIVE' WHERE id = :id")
+                .param("id", originalZoneId).update();
         updateCamera(admin, cameraId, "south-01", "INACTIVE", null);
         updateCamera(admin, cameraId, "south-01", "ACTIVE", newZoneId);
 
