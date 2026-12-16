@@ -50,7 +50,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.http.HttpHeaders.AUTHORIZATION;
@@ -93,12 +92,10 @@ class DetectionIngestionIntegrationTest {
 
     @BeforeEach
     void configureCamera() {
-        jdbc.sql("INSERT INTO zones (id, name, status) VALUES (:id, 'Detection test zone', 'ACTIVE')")
-                .param("id", zone).update();
         jdbc.sql("""
-                INSERT INTO cameras (id, technical_reference, status, zone_id)
-                VALUES (:id, 'detection-test-camera', 'ACTIVE', :zone)
-                """).param("id", CAMERA).param("zone", zone).update();
+                INSERT INTO cameras (id, technical_reference, status)
+                VALUES (:id, 'detection-test-camera', 'ACTIVE')
+                """).param("id", CAMERA).update();
     }
 
     @AfterEach
@@ -117,12 +114,10 @@ class DetectionIngestionIntegrationTest {
             jdbc.sql("DELETE FROM alerts WHERE camera_id = :camera").param("camera", CAMERA).update();
         });
         jdbc.sql("DELETE FROM cameras WHERE id = :camera").param("camera", CAMERA).update();
-        jdbc.sql("DELETE FROM zones WHERE id = :zone").param("zone", zone).update();
     }
 
     @Test
     void detectionTrackingAcceptsACameraWithoutAZone() throws Exception {
-        jdbc.sql("UPDATE cameras SET zone_id = NULL WHERE id = :id").param("id", CAMERA).update();
         String zoneField = "\"zoneId\":\"%s\",".formatted(zone);
         send(body(event, "INICIO", 1, CAMERA, zone).replace(zoneField, ""), TOKEN)
                 .andExpect(status().isCreated());
@@ -130,7 +125,7 @@ class DetectionIngestionIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.alertId").value(alertId().toString()));
         send(end(3).replace(zoneField, ""), TOKEN).andExpect(status().isCreated());
-        assertEquals(1, jdbc.sql("SELECT count(*) FROM alerts WHERE id = :id AND zone_id IS NULL")
+        assertEquals(1, jdbc.sql("SELECT count(*) FROM alerts WHERE id = :id")
                 .param("id", alertId()).query(Integer.class).single());
         MockHttpSession admin = login(recipient("GLOBAL_ADMIN", true));
         mvc.perform(post("/api/alerts/{id}/confirmation", alertId()).session(admin).with(csrf())
@@ -502,7 +497,7 @@ class DetectionIngestionIntegrationTest {
                 .andExpect(status().isOk()).andExpect(content().json(original));
 
         jdbc.sql("""
-                SELECT a.status, a.camera_id, a.zone_id, a.detection_type, a.max_priority, a.evidence_available,
+                SELECT a.status, a.camera_id, a.detection_type, a.max_priority, a.evidence_available,
                        a.detected_at, e.received_at, h.occurred_at, e.alert_id
                 FROM detection_events e JOIN alerts a ON a.id = e.alert_id
                 JOIN alert_history h ON h.alert_id = a.id
@@ -510,7 +505,6 @@ class DetectionIngestionIntegrationTest {
                 """).param("event", event).query((row, number) -> {
             assertEquals("PENDING", row.getString("status"));
             assertEquals(CAMERA, row.getObject("camera_id", UUID.class));
-            assertNull(row.getObject("zone_id", UUID.class));
             assertEquals("SMOKE", row.getString("detection_type"));
             assertEquals("HIGH", row.getString("max_priority"));
             assertFalse(row.getBoolean("evidence_available"));
@@ -1140,8 +1134,8 @@ class DetectionIngestionIntegrationTest {
         new TransactionTemplate(transactions).executeWithoutResult(status -> {
             jdbc.sql("UPDATE alerts SET status = 'CONFIRMED' WHERE id = :id").param("id", alert).update();
             jdbc.sql("""
-                    INSERT INTO incidents (id, alert_id, camera_id, zone_id, max_priority, status)
-                    SELECT :incident, id, camera_id, zone_id, max_priority, 'IN_PROGRESS'
+                    INSERT INTO incidents (id, alert_id, camera_id, max_priority, status)
+                    SELECT :incident, id, camera_id, max_priority, 'IN_PROGRESS'
                     FROM alerts WHERE id = :alert
                     """).param("incident", incident).param("alert", alert).update();
         });

@@ -62,7 +62,6 @@ class CameraControllerIntegrationTest {
 
     private final List<UUID> userIds = new ArrayList<>();
     private final List<UUID> cameraIds = new ArrayList<>();
-    private final List<UUID> zoneIds = new ArrayList<>();
 
     @AfterEach
     void cleanUp() {
@@ -75,20 +74,9 @@ class CameraControllerIntegrationTest {
         for (UUID id : cameraIds) {
             jdbc.sql("DELETE FROM cameras WHERE id = :id").param("id", id).update();
         }
-        for (UUID id : zoneIds) {
-            jdbc.sql("DELETE FROM zones WHERE id = :id").param("id", id).update();
-        }
         for (UUID id : userIds) {
             jdbc.sql("DELETE FROM users WHERE id = :id").param("id", id).update();
         }
-    }
-
-    private UUID createZone(String name) {
-        UUID id = UUID.randomUUID();
-        jdbc.sql("INSERT INTO zones (id, name, status) VALUES (:id, :name, 'ACTIVE')")
-                .param("id", id).param("name", name).update();
-        zoneIds.add(id);
-        return id;
     }
 
     private UUID createCamera(MockHttpSession admin, String reference, String cameraStatus)
@@ -262,36 +250,30 @@ class CameraControllerIntegrationTest {
     @Transactional
     void shouldPreserveCapturedOriginsAndAuditEachCameraChangeOnce() throws Exception {
         MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
-        UUID originalZoneId = createZone("North stand");
         UUID cameraId = createCamera(admin, "north-01", "ACTIVE");
-        jdbc.sql("UPDATE cameras SET zone_id = :zone WHERE id = :id")
-                .param("zone", originalZoneId).param("id", cameraId).update();
 
         jdbc.sql("""
                 CREATE TABLE captured_origins (
                     record_type text PRIMARY KEY,
                     camera_id uuid NOT NULL REFERENCES cameras (id),
-                    zone_id uuid NOT NULL REFERENCES zones (id),
                     technical_reference text NOT NULL
                 )
                 """).update();
         jdbc.sql("""
-                INSERT INTO captured_origins (record_type, camera_id, zone_id, technical_reference)
-                SELECT record_type, id, zone_id, technical_reference
+                INSERT INTO captured_origins (record_type, camera_id, technical_reference)
+                SELECT record_type, id, technical_reference
                 FROM cameras CROSS JOIN (VALUES ('alert'), ('incident')) AS records (record_type)
                 WHERE id = :id
                 """).param("id", cameraId).update();
 
         updateCamera(admin, cameraId, "south-01", "ACTIVE");
         updateCamera(admin, cameraId, "south-01", "ACTIVE");
-        jdbc.sql("UPDATE zones SET status = 'INACTIVE' WHERE id = :id")
-                .param("id", originalZoneId).update();
         updateCamera(admin, cameraId, "south-01", "INACTIVE");
         updateCamera(admin, cameraId, "south-01", "ACTIVE");
 
-        String originalSource = ":" + cameraId + ":" + originalZoneId + ":north-01";
+        String originalSource = ":" + cameraId + ":north-01";
         assertEquals(List.of("alert" + originalSource, "incident" + originalSource), jdbc.sql("""
-                SELECT concat_ws(':', record_type, camera_id, zone_id, technical_reference)
+                SELECT concat_ws(':', record_type, camera_id, technical_reference)
                 FROM captured_origins ORDER BY record_type
                 """).query(String.class).list());
 
@@ -305,7 +287,7 @@ class CameraControllerIntegrationTest {
                                  details ->> 'technicalReference', details ->> 'previousStatus', details ->> 'status')
                 FROM audit_events
                 WHERE subject_camera_id = :cameraId AND actor_user_id = :actorId
-                  AND subject_user_id IS NULL AND subject_zone_id IS NULL AND occurred_at IS NOT NULL
+                  AND subject_user_id IS NULL AND occurred_at IS NOT NULL
                 ORDER BY id
                 """).param("cameraId", cameraId).param("actorId", userIds.getFirst()).query(String.class).list());
     }

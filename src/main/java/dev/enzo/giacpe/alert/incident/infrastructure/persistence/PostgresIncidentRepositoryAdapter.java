@@ -43,7 +43,7 @@ public class PostgresIncidentRepositoryAdapter implements IncidentActivationRepo
     @Override
     public Optional<Incident> lock(UUID incidentId) {
         return jdbc.sql("""
-                SELECT id, alert_id, camera_id, zone_id, max_priority, status, responsible_officer_id
+                SELECT id, alert_id, camera_id, max_priority, status, responsible_officer_id
                 FROM incidents WHERE id = :id FOR UPDATE
                 """).param("id", incidentId).query(INCIDENT).optional();
     }
@@ -53,7 +53,7 @@ public class PostgresIncidentRepositoryAdapter implements IncidentActivationRepo
         Incident activated = jdbc.sql("""
                 UPDATE incidents SET status = :newStatus
                 WHERE id = :id AND status = :previousStatus
-                RETURNING id, alert_id, camera_id, zone_id, max_priority, status, responsible_officer_id
+                RETURNING id, alert_id, camera_id, max_priority, status, responsible_officer_id
                 """).param("id", incident.id())
                 .param("newStatus", Incident.Status.IN_PROGRESS.name())
                 .param("previousStatus", incident.status().name())
@@ -71,7 +71,7 @@ public class PostgresIncidentRepositoryAdapter implements IncidentActivationRepo
     @Override
     public List<Incident> lockActiveAssignments(UUID officerId) {
         return jdbc.sql("""
-                SELECT id, alert_id, camera_id, zone_id, max_priority, status, responsible_officer_id
+                SELECT id, alert_id, camera_id, max_priority, status, responsible_officer_id
                 FROM incidents WHERE responsible_officer_id = :officerId AND status IN ('OPEN', 'IN_PROGRESS')
                 ORDER BY id FOR UPDATE
                 """).param("officerId", officerId).query(INCIDENT).list();
@@ -82,7 +82,7 @@ public class PostgresIncidentRepositoryAdapter implements IncidentActivationRepo
         Incident assigned = jdbc.sql("""
                 UPDATE incidents SET responsible_officer_id = :officerId
                 WHERE id = :id
-                RETURNING id, alert_id, camera_id, zone_id, max_priority, status, responsible_officer_id
+                RETURNING id, alert_id, camera_id, max_priority, status, responsible_officer_id
                 """).param("id", incident.id()).param("officerId", officerId).query(INCIDENT).single();
         String eventType = "INCIDENT_OFFICER_ASSIGNED";
         if (officerId == null) {

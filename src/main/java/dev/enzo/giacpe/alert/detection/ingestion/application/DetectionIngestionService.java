@@ -124,13 +124,13 @@ public class DetectionIngestionService implements DetectionIngestion {
         }
 
         var priority = DetectionPriority.forType(event.detectionType());
-        Alert alert = new Alert(UUID.randomUUID(), event.cameraId(), null, event.detectedAt(),
+        Alert alert = new Alert(UUID.randomUUID(), event.cameraId(), event.detectedAt(),
                 event.detectionType(), priority, Alert.Status.PENDING, false);
         AcceptedEvent accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority, null);
         events.insertStart(accepted, alert, new Alert.HistoryEntry(receivedAt, "Detection tracking started"));
         if (evidence.record(evidenceOrigin(event), INITIAL_CAPTURE, capture)) {
             events.markEvidenceAvailable(alert.id());
-            alert = new Alert(alert.id(), alert.cameraId(), alert.zoneId(), alert.detectedAt(),
+            alert = new Alert(alert.id(), alert.cameraId(), alert.detectedAt(),
                     alert.detectionType(), priority, alert.status(), true);
         }
         notifier.alertCreated(alert, receivedAt);
