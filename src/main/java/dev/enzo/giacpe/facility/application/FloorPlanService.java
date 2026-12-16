@@ -59,8 +59,7 @@ public class FloorPlanService {
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PlanDetails plan(UUID id) {
-        return new PlanDetails(requirePlan(id), repository.positions(id, Target.CAMERA),
-                repository.positions(id, Target.ZONE));
+        return new PlanDetails(requirePlan(id), repository.positions(id, Target.CAMERA));
     }
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
@@ -98,12 +97,11 @@ public class FloorPlanService {
         if (floor.planId() != null && !planId.equals(floor.planId()) && !positionsReviewed) {
             throw conflict("Review the replacement plan positions before publishing");
         }
-        if (floor.enabled() && (repository.hasActiveTargets(floor.planId(), Target.CAMERA)
-                || repository.hasActiveTargets(floor.planId(), Target.ZONE))) {
-            throw conflict("The current plan has active cameras or zones");
+        if (floor.enabled() && repository.hasActiveTargets(floor.planId(), Target.CAMERA)) {
+            throw conflict("The current plan has active cameras");
         }
         if (repository.conflictsOnPublish(planId, floorId)) {
-            throw conflict("A camera or zone is already positioned on another enabled plan");
+            throw conflict("A camera is already positioned on another enabled plan");
         }
         Floor published = new Floor(floorId, floor.name(), planId, true);
         repository.updateFloor(published);
@@ -123,8 +121,11 @@ public class FloorPlanService {
     public void archiveFloor(UUID floorId) {
         UUID actorId = lockAsAdministrator();
         Floor floor = requireFloor(floorId);
-        if (floor.enabled() && repository.hasActiveTargets(floor.planId(), Target.ZONE)) {
-            throw conflict("Disable the plan or deactivate its zones before archiving the floor");
+        if (floor.enabled()) {
+            throw conflict("Disable the plan before archiving the floor");
+        }
+        if (repository.hasAssignedOfficers(floorId)) {
+            throw conflict("Reassign the field officers before archiving the floor");
         }
         repository.archiveFloor(floorId);
         repository.auditFloor(actorId, floorId, new FloorArchived(floor.planId()));
@@ -215,5 +216,5 @@ public class FloorPlanService {
         return new ApplicationException(Kind.NOT_FOUND, resource + " not found");
     }
 
-    public record PlanDetails(FloorPlan plan, List<Position> cameras, List<Position> zones) {}
+    public record PlanDetails(FloorPlan plan, List<Position> cameras) {}
 }

@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
@@ -56,8 +57,8 @@ public class FloorPlanController {
     }
 
     @GetMapping("/floors")
-    public List<FloorResponse> floors() {
-        return plans.floors().stream().map(FloorResponse::from).toList();
+    public List<FloorResponse> floors(@RequestParam(defaultValue = "false") boolean activeOnly) {
+        return plans.floors().stream().filter(floor -> !activeOnly || floor.enabled()).map(FloorResponse::from).toList();
     }
 
     @GetMapping("/floors/{floorId}")
@@ -86,8 +87,7 @@ public class FloorPlanController {
     public PlanDetailsResponse plan(@PathVariable UUID planId) {
         PlanDetails details = plans.plan(planId);
         return new PlanDetailsResponse(PlanResponse.from(details.plan()),
-                details.cameras().stream().map(PositionResponse::from).toList(),
-                details.zones().stream().map(PositionResponse::from).toList());
+                details.cameras().stream().map(PositionResponse::from).toList());
     }
 
     @GetMapping("/floor-plans/{planId}/image")
@@ -127,23 +127,10 @@ public class FloorPlanController {
                 planId, Target.CAMERA, new Position(cameraId, coordinates.x(), coordinates.y())));
     }
 
-    @PutMapping("/floor-plans/{planId}/zones/{zoneId}")
-    public PositionResponse saveZone(@PathVariable UUID planId, @PathVariable UUID zoneId,
-                                     @Valid @RequestBody Coordinates coordinates) {
-        return PositionResponse.from(plans.savePosition(
-                planId, Target.ZONE, new Position(zoneId, coordinates.x(), coordinates.y())));
-    }
-
     @DeleteMapping("/floor-plans/{planId}/cameras/{cameraId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void removeCamera(@PathVariable UUID planId, @PathVariable UUID cameraId) {
         plans.removePosition(planId, Target.CAMERA, cameraId);
-    }
-
-    @DeleteMapping("/floor-plans/{planId}/zones/{zoneId}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void removeZone(@PathVariable UUID planId, @PathVariable UUID zoneId) {
-        plans.removePosition(planId, Target.ZONE, zoneId);
     }
 
     private static Image readImage(MultipartFile file) throws IOException {
@@ -210,8 +197,7 @@ public class FloorPlanController {
         }
     }
 
-    public record PlanDetailsResponse(PlanResponse plan, List<PositionResponse> cameras,
-                                      List<PositionResponse> zones) {}
+    public record PlanDetailsResponse(PlanResponse plan, List<PositionResponse> cameras) {}
 
     public record FloorRequest(@NotBlank @Size(max = 150) String name) {}
     public record PlanUpload(@NotBlank @Size(max = 150) String name, @NotNull MultipartFile image) {}
