@@ -75,7 +75,7 @@ class DetectionIngestionController {
     }
 
     record EventRequest(UUID eventId, UUID situationId, String kind, JsonNode sequence,
-                        UUID cameraId, UUID zoneId, JsonNode detectionType, String priority, JsonNode detectedAt,
+                        UUID cameraId, JsonNode detectionType, String priority, JsonNode detectedAt,
                         JsonNode endReason, JsonNode recovered, JsonNode initialCapture, JsonNode updateCapture) {
 
         DetectionEvent toEvent() {
@@ -92,7 +92,7 @@ class DetectionIngestionController {
                 throw new ApplicationException(INVALID_INPUT, "Recovered must be a boolean");
             }
             return new DetectionEvent(eventId, situationId, parseEnum(DetectionEvent.Kind.class, kind, "kind"),
-                    sequence.longValue(), cameraId, zoneId, detectionType.asText(),
+                    sequence.longValue(), cameraId, detectionType.asText(),
                     priority == null ? null : parseEnum(Alert.Priority.class, priority, "priority"),
                     parseDetectedAt(), endReason == null || endReason.isNull() ? null : endReason.asText(),
                     recovered != null && recovered.asBoolean());

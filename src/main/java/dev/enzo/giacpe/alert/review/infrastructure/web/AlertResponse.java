@@ -5,7 +5,7 @@ import dev.enzo.giacpe.alert.domain.model.Alert;
 import java.time.Instant;
 import java.util.UUID;
 
-public record AlertResponse(UUID id, UUID cameraId, UUID zoneId, Instant detectedAt, String detectionType,
+public record AlertResponse(UUID id, UUID cameraId, Instant detectedAt, String detectionType,
                             String maxPriority, String status, boolean evidenceAvailable) {
 
     static AlertResponse from(Alert alert) {
@@ -14,7 +14,7 @@ public record AlertResponse(UUID id, UUID cameraId, UUID zoneId, Instant detecte
             case CONFIRMED -> "CONFIRMED";
             case DISCARDED -> "DISCARDED";
         };
-        return new AlertResponse(alert.id(), alert.cameraId(), alert.zoneId(), alert.detectedAt(),
+        return new AlertResponse(alert.id(), alert.cameraId(), alert.detectedAt(),
                 alert.detectionType(), priorityValue(alert.maxPriority()), status, alert.evidenceAvailable());
     }
 

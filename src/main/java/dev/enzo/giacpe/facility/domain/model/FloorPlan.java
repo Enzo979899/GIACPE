@@ -10,9 +10,4 @@ public record FloorPlan(UUID id, String name, UUID floorId, boolean enabled) {
     public record Image(String contentType, byte[] data) {}
 
     public record Position(UUID targetId, BigDecimal x, BigDecimal y) {}
-
-    public enum Target {
-        CAMERA,
-        ZONE
-    }
 }

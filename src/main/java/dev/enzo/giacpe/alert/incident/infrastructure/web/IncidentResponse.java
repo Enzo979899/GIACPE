@@ -6,7 +6,7 @@ import dev.enzo.giacpe.alert.incident.application.port.IncidentQuery.View;
 
 import java.util.UUID;
 
-public record IncidentResponse(UUID id, UUID alertId, UUID cameraId, UUID zoneId, String maxPriority,
+public record IncidentResponse(UUID id, UUID alertId, UUID cameraId, String maxPriority,
                                String status, UUID responsibleOfficerId, String humanReportStatus) {
 
     public static IncidentResponse from(Incident incident) {
@@ -18,7 +18,7 @@ public record IncidentResponse(UUID id, UUID alertId, UUID cameraId, UUID zoneId
     }
 
     private static IncidentResponse from(Incident incident, Status reportStatus) {
-        return new IncidentResponse(incident.id(), incident.alertId(), incident.cameraId(), incident.zoneId(),
+        return new IncidentResponse(incident.id(), incident.alertId(), incident.cameraId(),
                 incident.maxPriority().name(), incident.status().name(), incident.responsibleOfficerId(),
                 reportStatus == null ? null : reportStatus.name());
     }

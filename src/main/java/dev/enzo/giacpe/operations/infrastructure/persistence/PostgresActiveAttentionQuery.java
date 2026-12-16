@@ -26,15 +26,15 @@ class PostgresActiveAttentionQuery implements ActiveAttentionQuery {
     @Override
     public List<ActiveAttentionEntry> list(Optional<UUID> officerScope, ActiveAttentionFilter filter) {
         return jdbc.sql("""
-                SELECT id, type, status, max_priority, detected_at, camera_id, zone_id, responsible_officer_id
+                SELECT id, type, status, max_priority, detected_at, camera_id, responsible_officer_id
                 FROM (
                     SELECT a.id, 'ALERT' AS type, a.status, a.max_priority, a.detected_at,
-                           a.camera_id, a.zone_id, NULL::uuid AS responsible_officer_id
+                           a.camera_id, NULL::uuid AS responsible_officer_id
                     FROM alerts a
                     WHERE a.status = 'PENDING' AND CAST(:officer AS uuid) IS NULL
                     UNION ALL
                     SELECT i.id, 'INCIDENT', i.status, i.max_priority, a.detected_at,
-                           i.camera_id, i.zone_id, i.responsible_officer_id
+                           i.camera_id, i.responsible_officer_id
                     FROM incidents i JOIN alerts a ON a.id = i.alert_id
                     WHERE i.status IN ('OPEN', 'IN_PROGRESS')
                       AND (CAST(:officer AS uuid) IS NULL OR i.responsible_officer_id = :officer)
@@ -42,7 +42,6 @@ class PostgresActiveAttentionQuery implements ActiveAttentionQuery {
                 WHERE (CAST(:type AS text) IS NULL OR type = :type)
                   AND (CAST(:priority AS text) IS NULL OR max_priority = :priority)
                   AND (CAST(:status AS text) IS NULL OR status = :status)
-                  AND (CAST(:zone AS uuid) IS NULL OR zone_id = :zone)
                   AND (CAST(:camera AS uuid) IS NULL OR camera_id = :camera)
                   AND (CAST(:from AS timestamptz) IS NULL OR detected_at >= :from)
                   AND (CAST(:to AS timestamptz) IS NULL OR detected_at < :to)
@@ -53,7 +52,6 @@ class PostgresActiveAttentionQuery implements ActiveAttentionQuery {
                 .param("type", name(filter.type()))
                 .param("priority", name(filter.maxPriority()))
                 .param("status", name(filter.status()))
-                .param("zone", filter.zoneId())
                 .param("camera", filter.cameraId())
                 .param("from", timestamp(filter.from()))
                 .param("to", timestamp(filter.to()))
@@ -64,7 +62,6 @@ class PostgresActiveAttentionQuery implements ActiveAttentionQuery {
                         Priority.valueOf(row.getString("max_priority")),
                         row.getObject("detected_at", OffsetDateTime.class).toInstant(),
                         row.getObject("camera_id", UUID.class),
-                        row.getObject("zone_id", UUID.class),
                         row.getObject("responsible_officer_id", UUID.class)))
                 .list();
     }
@@ -72,7 +69,7 @@ class PostgresActiveAttentionQuery implements ActiveAttentionQuery {
     @Override
     public List<PendingReport> pendingReports() {
         return jdbc.sql("""
-                SELECT i.id, i.alert_id, i.camera_id, i.zone_id, a.detected_at
+                SELECT i.id, i.alert_id, i.camera_id, a.detected_at
                 FROM incidents i JOIN alerts a ON a.id = i.alert_id
                 WHERE i.status = 'RESOLVED'
                   AND NOT EXISTS (SELECT 1 FROM incident_reports r WHERE r.incident_id = i.id)
@@ -81,7 +78,6 @@ class PostgresActiveAttentionQuery implements ActiveAttentionQuery {
                         row.getObject("id", UUID.class),
                         row.getObject("alert_id", UUID.class),
                         row.getObject("camera_id", UUID.class),
-                        row.getObject("zone_id", UUID.class),
                         row.getObject("detected_at", OffsetDateTime.class).toInstant()))
                 .list();
     }

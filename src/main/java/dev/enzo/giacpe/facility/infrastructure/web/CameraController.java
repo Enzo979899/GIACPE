@@ -46,13 +46,13 @@ public class CameraController {
 
     @PostMapping
     public ResponseEntity<CameraResponse> create(@Valid @RequestBody CameraRequest request) {
-        Camera camera = cameras.create(request.technicalReference(), request.status(), request.zoneId());
+        Camera camera = cameras.create(request.technicalReference(), request.status());
         return ResponseEntity.created(URI.create("/api/cameras/" + camera.id())).body(CameraResponse.from(camera));
     }
 
     @PutMapping("/{id}")
     public ResponseEntity<CameraResponse> update(@PathVariable UUID id, @Valid @RequestBody CameraRequest request) {
-        return ResponseEntity.of(cameras.update(id, request.technicalReference(), request.status(), request.zoneId())
+        return ResponseEntity.of(cameras.update(id, request.technicalReference(), request.status())
                 .map(CameraResponse::from));
     }
 
@@ -88,17 +88,16 @@ public class CameraController {
         }
     }
 
-    public record CameraResponse(UUID id, String technicalReference, CameraStatus status, UUID zoneId,
+    public record CameraResponse(UUID id, String technicalReference, CameraStatus status,
                                  String videoReference) {
         private static CameraResponse from(Camera camera) {
-            return new CameraResponse(camera.id(), camera.technicalReference(), camera.status(), camera.zoneId(),
+            return new CameraResponse(camera.id(), camera.technicalReference(), camera.status(),
                     camera.videoReference());
         }
     }
 
     public record CameraRequest(
             @NotBlank @Size(max = 255) String technicalReference,
-            @NotNull CameraStatus status,
-            UUID zoneId
+            @NotNull CameraStatus status
     ) {}
 }

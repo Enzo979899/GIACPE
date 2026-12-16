@@ -140,6 +140,9 @@ class FloorPlanControllerIntegrationTest {
                 VALUES (:id, :reference, 'ACTIVE', :zone)
                 """).param("id", camera).param("reference", camera.toString()).param("zone", zone).update();
 
+        jdbc.sql("""
+                INSERT INTO floor_plan_positions (plan_id, zone_id, x, y) VALUES (:plan, :zone, 0.5, 0.5)
+                """).param("plan", current).param("zone", zone).update();
         place(admin, current, "cameras", camera, "{\"x\":0.25,\"y\":0.75}").andExpect(status().isOk());
         publish(admin, firstFloor, current).andExpect(status().isOk());
         place(admin, current, "zones", zone, "{\"x\":0.5,\"y\":0.5}").andExpect(status().isForbidden());
@@ -147,6 +150,7 @@ class FloorPlanControllerIntegrationTest {
         publish(admin, secondFloor, secondPlan).andExpect(status().isOk());
         place(admin, current, "cameras", camera, "{\"x\":0.7,\"y\":0.3}").andExpect(status().isOk());
         mockMvc.perform(get(PLANS + "/{id}", current).session(admin))
+                .andExpect(jsonPath("$.cameras.length()").value(1))
                 .andExpect(jsonPath("$.cameras[0].x").value(0.7))
                 .andExpect(jsonPath("$.cameras[0].y").value(0.3));
 
@@ -168,6 +172,9 @@ class FloorPlanControllerIntegrationTest {
                 .andExpect(status().isNoContent());
         mockMvc.perform(get("/api/cameras/{id}", camera).session(admin))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACTIVE"));
+        assertEquals(1, jdbc.sql("""
+                SELECT count(*) FROM floor_plan_positions WHERE plan_id = :plan AND zone_id = :zone
+                """).param("plan", current).param("zone", zone).query(Integer.class).single());
         assertEquals(3, jdbc.sql("""
                 SELECT count(*) FROM audit_events
                 WHERE subject_floor_plan_id = :id AND event_type = 'FLOOR_PLAN_POSITION_CHANGED'

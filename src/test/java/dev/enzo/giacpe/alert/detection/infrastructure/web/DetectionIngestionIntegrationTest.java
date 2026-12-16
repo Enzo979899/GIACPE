@@ -50,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.http.HttpHeaders.AUTHORIZATION;
@@ -154,7 +155,7 @@ class DetectionIngestionIntegrationTest {
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(CAMERA.toString()))
-                .andExpect(jsonPath("$.zoneId").value(zone.toString()))
+                .andExpect(jsonPath("$.zoneId").doesNotExist())
                 .andExpect(jsonPath("$.videoReference").value("recordings/smoke.mp4"));
 
         send(body(event, "INICIO", 1, CAMERA, zone), TOKEN).andExpect(status().isCreated())
@@ -497,6 +498,8 @@ class DetectionIngestionIntegrationTest {
 
         jdbc.sql("UPDATE cameras SET status = 'INACTIVE' WHERE id = :camera").param("camera", CAMERA).update();
         send(start, TOKEN).andExpect(status().isOk()).andExpect(content().json(original));
+        send(start.replace(zone.toString(), UUID.randomUUID().toString()), TOKEN)
+                .andExpect(status().isOk()).andExpect(content().json(original));
 
         jdbc.sql("""
                 SELECT a.status, a.camera_id, a.zone_id, a.detection_type, a.max_priority, a.evidence_available,
@@ -507,7 +510,7 @@ class DetectionIngestionIntegrationTest {
                 """).param("event", event).query((row, number) -> {
             assertEquals("PENDING", row.getString("status"));
             assertEquals(CAMERA, row.getObject("camera_id", UUID.class));
-            assertEquals(zone, row.getObject("zone_id", UUID.class));
+            assertNull(row.getObject("zone_id", UUID.class));
             assertEquals("SMOKE", row.getString("detection_type"));
             assertEquals("HIGH", row.getString("max_priority"));
             assertFalse(row.getBoolean("evidence_available"));
@@ -1009,7 +1012,6 @@ class DetectionIngestionIntegrationTest {
         send(start, "C".repeat(43)).andExpect(status().isUnauthorized());
         send(start, OTHER_TOKEN).andExpect(status().isForbidden());
         send(body(event, "INICIO", 1, OTHER_CAMERA, zone), OTHER_TOKEN).andExpect(status().isNotFound());
-        send(body(event, "INICIO", 1, CAMERA, UUID.randomUUID()), TOKEN).andExpect(status().isBadRequest());
         send(start.replace("\"sequence\":1", "\"sequence\":1.5"), TOKEN).andExpect(status().isBadRequest());
         send(start.replace(DETECTED_AT, "2026-12-10T09:30:12.1234567Z"), TOKEN).andExpect(status().isBadRequest());
         send(start.replace("\"HIGH\"", "2"), TOKEN).andExpect(status().isBadRequest());

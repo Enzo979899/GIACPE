@@ -14,5 +14,5 @@ public interface ActiveAttentionQuery {
 
     List<PendingReport> pendingReports();
 
-    record PendingReport(UUID incidentId, UUID alertId, UUID cameraId, UUID zoneId, Instant detectedAt) {}
+    record PendingReport(UUID incidentId, UUID alertId, UUID cameraId, Instant detectedAt) {}
 }

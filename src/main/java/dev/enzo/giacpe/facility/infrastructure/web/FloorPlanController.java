@@ -6,7 +6,6 @@ import dev.enzo.giacpe.facility.domain.model.FloorPlan;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Floor;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Image;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan.Position;
-import dev.enzo.giacpe.facility.domain.model.FloorPlan.Target;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
@@ -124,13 +123,13 @@ public class FloorPlanController {
     public PositionResponse saveCamera(@PathVariable UUID planId, @PathVariable UUID cameraId,
                                        @Valid @RequestBody Coordinates coordinates) {
         return PositionResponse.from(plans.savePosition(
-                planId, Target.CAMERA, new Position(cameraId, coordinates.x(), coordinates.y())));
+                planId, new Position(cameraId, coordinates.x(), coordinates.y())));
     }
 
     @DeleteMapping("/floor-plans/{planId}/cameras/{cameraId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void removeCamera(@PathVariable UUID planId, @PathVariable UUID cameraId) {
-        plans.removePosition(planId, Target.CAMERA, cameraId);
+        plans.removePosition(planId, cameraId);
     }
 
     private static Image readImage(MultipartFile file) throws IOException {
