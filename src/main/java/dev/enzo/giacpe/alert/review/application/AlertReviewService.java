@@ -49,7 +49,7 @@ public class AlertReviewService {
     public Incident confirm(UUID id, String justification) {
         UUID reviewerId = reviewerId();
         Alert alert = decide(id, Alert.Status.CONFIRMED, reviewerId, justification);
-        Incident incident = new Incident(UUID.randomUUID(), alert.id(), alert.cameraId(), alert.zoneId(),
+        Incident incident = new Incident(UUID.randomUUID(), alert.id(), alert.cameraId(),
                 alert.maxPriority(), Incident.Status.OPEN, null);
         alerts.openIncident(incident, reviewerId);
         return incident;

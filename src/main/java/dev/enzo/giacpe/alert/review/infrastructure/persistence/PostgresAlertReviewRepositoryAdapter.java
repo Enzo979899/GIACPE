@@ -16,14 +16,13 @@ import java.util.UUID;
 public class PostgresAlertReviewRepositoryAdapter implements AlertReviewRepository {
 
     private static final String SELECT_ALERT = """
-            SELECT id, camera_id, zone_id, detected_at, detection_type, max_priority, status, evidence_available
+            SELECT id, camera_id, detected_at, detection_type, max_priority, status, evidence_available
             FROM alerts
             """;
 
     private static final RowMapper<Alert> ALERT = (rs, rowNum) -> new Alert(
             rs.getObject("id", UUID.class),
             rs.getObject("camera_id", UUID.class),
-            rs.getObject("zone_id", UUID.class),
             rs.getObject("detected_at", OffsetDateTime.class).toInstant(),
             rs.getString("detection_type"),
             Alert.Priority.valueOf(rs.getString("max_priority")),
@@ -88,10 +87,10 @@ public class PostgresAlertReviewRepositoryAdapter implements AlertReviewReposito
     @Override
     public void openIncident(Incident incident, UUID reviewerId) {
         jdbc.sql("""
-                INSERT INTO incidents (id, alert_id, camera_id, zone_id, max_priority, status)
-                VALUES (:id, :alertId, :cameraId, :zoneId, :maxPriority, :status)
+                INSERT INTO incidents (id, alert_id, camera_id, max_priority, status)
+                VALUES (:id, :alertId, :cameraId, :maxPriority, :status)
                 """).param("id", incident.id()).param("alertId", incident.alertId())
-                .param("cameraId", incident.cameraId()).param("zoneId", incident.zoneId())
+                .param("cameraId", incident.cameraId())
                 .param("maxPriority", incident.maxPriority().name()).param("status", incident.status().name())
                 .update();
         jdbc.sql("""

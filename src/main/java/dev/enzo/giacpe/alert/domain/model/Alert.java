@@ -3,7 +3,7 @@ package dev.enzo.giacpe.alert.domain.model;
 import java.time.Instant;
 import java.util.UUID;
 
-public record Alert(UUID id, UUID cameraId, UUID zoneId, Instant detectedAt, String detectionType,
+public record Alert(UUID id, UUID cameraId, Instant detectedAt, String detectionType,
                     Priority maxPriority, Status status, boolean evidenceAvailable) {
 
     public enum Status {

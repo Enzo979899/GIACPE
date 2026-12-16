@@ -125,7 +125,7 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
                 .param("priority", priority.name()).param("id", alertId).update();
         return jdbc.sql("""
                 UPDATE incidents SET max_priority = :priority WHERE alert_id = :id
-                RETURNING id, alert_id, camera_id, zone_id, max_priority, status, responsible_officer_id
+                RETURNING id, alert_id, camera_id, max_priority, status, responsible_officer_id
                 """)
                 .param("priority", priority.name()).param("id", alertId)
                 .query(INCIDENT).optional();

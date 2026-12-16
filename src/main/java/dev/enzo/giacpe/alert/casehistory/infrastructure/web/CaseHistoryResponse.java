@@ -7,12 +7,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-public record CaseHistoryResponse(UUID alertId, UUID incidentId, UUID cameraId, UUID zoneId,
+public record CaseHistoryResponse(UUID alertId, UUID incidentId, UUID cameraId,
                                   String maxPriority, Instant archivedAt, List<Entry> entries) {
 
     static CaseHistoryResponse from(CaseHistory history) {
         return new CaseHistoryResponse(history.alertId(), history.incidentId(), history.cameraId(),
-                history.zoneId(), history.maxPriority().name(), history.archivedAt(),
+                history.maxPriority().name(), history.archivedAt(),
                 history.entries().stream().map(Entry::from).toList());
     }
 

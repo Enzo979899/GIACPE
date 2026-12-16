@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-public record CaseHistory(UUID alertId, UUID incidentId, UUID cameraId, UUID zoneId,
+public record CaseHistory(UUID alertId, UUID incidentId, UUID cameraId,
                           Alert.Priority maxPriority, Instant archivedAt, List<Entry> entries) {
 
     public enum Source {

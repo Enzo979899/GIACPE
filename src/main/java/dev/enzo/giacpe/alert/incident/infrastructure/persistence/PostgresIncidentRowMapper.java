@@ -14,7 +14,6 @@ public final class PostgresIncidentRowMapper {
             rs.getObject("id", UUID.class),
             rs.getObject("alert_id", UUID.class),
             rs.getObject("camera_id", UUID.class),
-            rs.getObject("zone_id", UUID.class),
             Alert.Priority.valueOf(rs.getString("max_priority")),
             Incident.Status.valueOf(rs.getString("status")),
             rs.getObject("responsible_officer_id", UUID.class));

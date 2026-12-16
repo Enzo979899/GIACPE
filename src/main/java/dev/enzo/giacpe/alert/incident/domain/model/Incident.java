@@ -3,7 +3,7 @@ package dev.enzo.giacpe.alert.incident.domain.model;
 import dev.enzo.giacpe.alert.domain.model.Alert;
 import java.util.UUID;
 
-public record Incident(UUID id, UUID alertId, UUID cameraId, UUID zoneId, Alert.Priority maxPriority,
+public record Incident(UUID id, UUID alertId, UUID cameraId, Alert.Priority maxPriority,
                        Status status, UUID responsibleOfficerId) {
 
     public boolean canActivateIntervention() {
