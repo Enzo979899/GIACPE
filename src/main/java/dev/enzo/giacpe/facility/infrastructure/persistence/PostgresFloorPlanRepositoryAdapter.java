@@ -1,6 +1,7 @@
 package dev.enzo.giacpe.facility.infrastructure.persistence;
 
 import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorArchived;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorDeleted;
 import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorCreated;
 import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorEvent;
 import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorPlanDisabled;
@@ -109,9 +110,23 @@ public class PostgresFloorPlanRepositoryAdapter implements FloorPlanRepository {
     }
 
     @Override
-    public void archiveFloor(UUID id) {
-        jdbc.sql("UPDATE floors SET archived = TRUE, enabled = FALSE, plan_id = NULL WHERE id = :id")
+    public void deleteFloor(UUID id) {
+        jdbc.sql("DELETE FROM floors WHERE id = :id")
                 .param("id", id).update();
+    }
+
+    @Override
+    public List<FloorPlan> archivedPlans() {
+        return jdbc.sql("""
+                SELECT id, name, NULL::uuid AS floor_id, FALSE AS enabled
+                FROM floor_plans WHERE archived ORDER BY name, id
+                """).query(FloorPlan.class).list();
+    }
+
+    @Override
+    public boolean restorePlan(UUID id) {
+        return jdbc.sql("UPDATE floor_plans SET archived = FALSE WHERE id = :id AND archived")
+                .param("id", id).update() == 1;
     }
 
     @Override
@@ -195,6 +210,7 @@ public class PostgresFloorPlanRepositoryAdapter implements FloorPlanRepository {
             case FloorCreated ignored -> "FLOOR_CREATED";
             case FloorPlanPublished ignored -> "FLOOR_PLAN_PUBLISHED";
             case FloorPlanDisabled ignored -> "FLOOR_PLAN_DISABLED";
+            case FloorDeleted ignored -> "FLOOR_DELETED";
             case FloorArchived ignored -> "FLOOR_ARCHIVED";
         };
         audit("subject_floor_id", eventType, actorId, floorId, json.writeValueAsString(event));

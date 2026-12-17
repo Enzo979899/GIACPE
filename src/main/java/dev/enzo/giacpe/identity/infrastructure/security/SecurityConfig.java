@@ -48,6 +48,9 @@ public class SecurityConfig {
                                 "/api/auth/login"
                         ).permitAll()
                         .requestMatchers(HttpMethod.GET, "/activate").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/swagger-ui.html", "/swagger-ui/**",
+                                "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml")
+                        .hasRole("GLOBAL_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/auth/me", "/api/notifications")
                         .authenticated()
                         .requestMatchers(HttpMethod.PUT, "/api/notifications/*/read")
@@ -83,10 +86,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/floors", "/api/floors/*", "/api/floor-plans",
                                 "/api/floor-plans/*", "/api/floor-plans/*/image")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
-                        .requestMatchers(HttpMethod.POST, "/api/floors", "/api/floor-plans")
+                        .requestMatchers(HttpMethod.POST, "/api/floors", "/api/floor-plans", "/api/floor-plans/*/cameras")
                         .hasRole("GLOBAL_ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/api/floors/*/plan", "/api/floors/*/plan/deactivation",
-                                "/api/floor-plans/*/cameras/*")
+                                "/api/floor-plans/*/cameras/*", "/api/floor-plans/*/restoration")
                         .hasRole("GLOBAL_ADMIN")
                         .requestMatchers(HttpMethod.DELETE, "/api/floors/*", "/api/floor-plans/*",
                                 "/api/floor-plans/*/cameras/*")

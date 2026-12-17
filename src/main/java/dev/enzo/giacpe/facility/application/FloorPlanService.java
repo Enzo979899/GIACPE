@@ -1,7 +1,7 @@
 package dev.enzo.giacpe.facility.application;
 
 import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.Coordinates;
-import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorArchived;
+import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorDeleted;
 import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorCreated;
 import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorPlanDisabled;
 import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorPlanPublished;
@@ -15,11 +15,13 @@ import dev.enzo.giacpe.facility.domain.model.FloorPlan.Position;
 import dev.enzo.giacpe.facility.domain.model.FloorPlan;
 import dev.enzo.giacpe.shared.application.ApplicationException;
 import dev.enzo.giacpe.shared.application.ApplicationException.Kind;
+import dev.enzo.giacpe.facility.domain.model.CameraStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 
@@ -31,9 +33,12 @@ public class FloorPlanService {
     private final FloorPlanRepository repository;
     private final FacilityAdministrator administrator;
 
-    public FloorPlanService(FloorPlanRepository repository, FacilityAdministrator administrator) {
+    private final CameraService cameras;
+
+    public FloorPlanService(FloorPlanRepository repository, FacilityAdministrator administrator, CameraService cameras) {
         this.repository = repository;
         this.administrator = administrator;
+        this.cameras = cameras;
     }
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
@@ -72,6 +77,17 @@ public class FloorPlanService {
         repository.insertFloor(floor.id(), floor.name());
         repository.auditFloor(actorId, floor.id(), new FloorCreated());
         return floor;
+    }
+
+    public Position createCamera(UUID planId, String reference, CameraStatus status) {
+        UUID actorId = lockAsAdministrator();
+        requirePlan(planId);
+        UUID cameraId = cameras.create(reference, status).id();
+        BigDecimal center = new BigDecimal("0.5");
+        Position position = new Position(cameraId, center, center);
+        repository.savePosition(planId, position);
+        auditPosition(actorId, planId, cameraId, null, position);
+        return position;
     }
 
     public FloorPlan createPlan(String name, Image image) {
@@ -116,17 +132,30 @@ public class FloorPlanService {
         }
     }
 
-    public void archiveFloor(UUID floorId) {
+    public void deleteFloor(UUID floorId) {
         UUID actorId = lockAsAdministrator();
         Floor floor = requireFloor(floorId);
         if (floor.enabled()) {
-            throw conflict("Disable the plan before archiving the floor");
+            throw conflict("Disable the plan before deleting the floor");
         }
         if (repository.hasAssignedOfficers(floorId)) {
-            throw conflict("Reassign the field officers before archiving the floor");
+            throw conflict("Reassign the field officers before deleting the floor");
         }
-        repository.archiveFloor(floorId);
-        repository.auditFloor(actorId, floorId, new FloorArchived(floor.planId()));
+        repository.deleteFloor(floorId);
+        repository.auditFloor(actorId, floorId, new FloorDeleted(floor.planId()));
+    }
+
+    @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
+    @Transactional(readOnly = true)
+    public List<FloorPlan> archivedPlans() {
+        return repository.archivedPlans();
+    }
+
+    public void restorePlan(UUID planId) {
+        lockAsAdministrator();
+        if (!repository.restorePlan(planId)) {
+            throw notFound("Archived plan");
+        }
     }
 
     public void archivePlan(UUID planId) {

@@ -229,6 +229,22 @@ class CameraControllerIntegrationTest {
     }
 
     @Test
+    void deletesAnInactiveCameraAndPreservesItsAuditHistory() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        UUID id = createCamera(admin, "delete-camera", "ACTIVE");
+        mockMvc.perform(delete(CAMERAS + "/{id}", id).param("permanent", "true").session(admin).with(csrf()))
+                .andExpect(status().isConflict());
+        updateCamera(admin, id, "delete-camera", "INACTIVE");
+        mockMvc.perform(delete(CAMERAS + "/{id}", id).param("permanent", "true").session(admin).with(csrf()))
+                .andExpect(status().isNoContent());
+        assertEquals(0, jdbc.sql("SELECT count(*) FROM cameras WHERE id = :id")
+                .param("id", id).query(Integer.class).single());
+        assertEquals(1, jdbc.sql("""
+                SELECT count(*) FROM audit_events WHERE subject_camera_id = :id AND event_type = 'CAMERA_DELETED'
+                """).param("id", id).query(Integer.class).single());
+    }
+
+    @Test
     void shouldRequireAUniqueTechnicalReference() throws Exception {
         MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
         assertCreateStatus(admin, " ", "ACTIVE", 400);

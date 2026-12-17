@@ -2,11 +2,13 @@ package dev.enzo.giacpe.facility.application;
 
 import dev.enzo.giacpe.facility.application.port.ActiveCameraTracking;
 import dev.enzo.giacpe.facility.application.port.CameraRepository;
+import dev.enzo.giacpe.facility.application.port.FloorPlanRepository;
 import dev.enzo.giacpe.facility.application.port.CameraRepository.DuplicateTechnicalReferenceException;
 import dev.enzo.giacpe.facility.domain.model.Camera;
 import dev.enzo.giacpe.facility.domain.model.CameraStatus;
 import dev.enzo.giacpe.shared.application.ApplicationException;
 import dev.enzo.giacpe.shared.application.ApplicationException.Kind;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,12 +25,14 @@ public class CameraService {
     private final CameraRepository cameras;
     private final FacilityAdministrator administrator;
     private final ActiveCameraTracking tracking;
+    private final FloorPlanRepository plans;
 
     public CameraService(CameraRepository cameras, FacilityAdministrator administrator,
-                         ActiveCameraTracking tracking) {
+                         ActiveCameraTracking tracking, FloorPlanRepository plans) {
         this.cameras = cameras;
         this.administrator = administrator;
         this.tracking = tracking;
+        this.plans = plans;
     }
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
@@ -65,6 +69,25 @@ public class CameraService {
         UUID actorId = administrator.currentId();
         return cameras.findByIdForUpdate(id).map(before -> saveChange(actorId, before,
                 new Camera(id, before.technicalReference(), status, before.videoReference())));
+    }
+
+    public void delete(UUID id) {
+        UUID actorId = administrator.currentId();
+        plans.lockConfiguration();
+        Camera camera = cameras.findByIdForUpdate(id)
+                .orElseThrow(() -> new ApplicationException(Kind.NOT_FOUND, "Camera not found"));
+        if (camera.status() == CameraStatus.ACTIVE || tracking.existsForCamera(id)) {
+            throw new ApplicationException(Kind.CONFLICT, "Deactivate the camera and end active tracking before deleting it");
+        }
+        if (cameras.hasEnabledPlan(id)) {
+            throw new ApplicationException(Kind.CONFLICT, "Disable the assigned plans before deleting the camera");
+        }
+        try {
+            cameras.delete(id);
+        } catch (DataIntegrityViolationException exception) {
+            throw new ApplicationException(Kind.CONFLICT, "Cameras with operational history must be archived", exception);
+        }
+        cameras.appendAuditEvent("CAMERA_DELETED", actorId, camera, camera);
     }
 
     public void archive(UUID id) {

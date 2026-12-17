@@ -64,6 +64,22 @@ public class PostgresCameraRepositoryAdapter implements CameraRepository {
     }
 
     @Override
+    public boolean hasEnabledPlan(UUID id) {
+        return jdbc.sql("""
+                SELECT EXISTS (
+                    SELECT 1 FROM floor_plan_positions p JOIN floors f ON f.plan_id = p.plan_id
+                    WHERE p.camera_id = :id AND f.enabled
+                )
+                """).param("id", id).query(Boolean.class).single();
+    }
+
+    @Override
+    public void delete(UUID id) {
+        jdbc.sql("DELETE FROM floor_plan_positions WHERE camera_id = :id").param("id", id).update();
+        jdbc.sql("DELETE FROM cameras WHERE id = :id").param("id", id).update();
+    }
+
+    @Override
     public void archive(UUID id) {
         jdbc.sql("UPDATE cameras SET archived = TRUE WHERE id = :id").param("id", id).update();
     }
