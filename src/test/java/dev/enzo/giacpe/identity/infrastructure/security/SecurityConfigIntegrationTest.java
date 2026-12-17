@@ -18,6 +18,7 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -42,6 +43,7 @@ class SecurityConfigIntegrationTest {
     private PasswordEncoder passwords;
 
     @Test
+    @Transactional
     void shouldRestrictSwaggerAndOpenApiToGlobalAdministrators() throws Exception {
         var administrator = login(UserRole.GLOBAL_ADMIN);
         var manager = login(UserRole.MANAGER);
