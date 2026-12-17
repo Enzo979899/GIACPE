@@ -33,7 +33,11 @@ public interface FloorPlanRepository {
 
     boolean hasAssignedOfficers(UUID floorId);
 
-    void archiveFloor(UUID id);
+    void deleteFloor(UUID id);
+
+    List<FloorPlan> archivedPlans();
+
+    boolean restorePlan(UUID id);
 
     void archivePlan(UUID id);
 

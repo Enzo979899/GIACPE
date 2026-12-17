@@ -164,6 +164,8 @@ class FloorPlanControllerIntegrationTest {
                 .andExpect(status().isNoContent());
         mockMvc.perform(delete(FLOORS + "/{id}", firstFloor).session(admin).with(csrf()))
                 .andExpect(status().isNoContent());
+        assertEquals(0, jdbc.sql("SELECT count(*) FROM floors WHERE id = :id")
+                .param("id", firstFloor).query(Integer.class).single());
         mockMvc.perform(get("/api/cameras/{id}", camera).session(admin))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACTIVE"));
         assertEquals(3, jdbc.sql("""
@@ -177,6 +179,31 @@ class FloorPlanControllerIntegrationTest {
                     'target', 'CAMERA', 'targetId', CAST(:cameraId AS uuid),
                     'previous', NULL, 'position', jsonb_build_object('x', 0.25, 'y', 0.75))
                 """).param("id", current).param("cameraId", camera).query(Integer.class).single());
+    }
+
+    @Test
+    void restoresArchivedPlansWithTheirPositionsAndAllowsReassignment() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        UUID plan = upload(admin);
+        mockMvc.perform(post(PLANS + "/{id}/cameras", plan).session(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"technicalReference":"Archived-plan camera","status":"INACTIVE"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.x").value(0.5))
+                .andExpect(jsonPath("$.y").value(0.5));
+        mockMvc.perform(delete(PLANS + "/{id}", plan).session(admin).with(csrf()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get(PLANS + "/{id}", plan).session(admin))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get(PLANS).param("archived", "true").session(admin))
+                .andExpect(jsonPath("$[?(@.id == '%s')]".formatted(plan)).isNotEmpty());
+        mockMvc.perform(put(PLANS + "/{id}/restoration", plan).session(admin).with(csrf()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get(PLANS + "/{id}", plan).session(admin))
+                .andExpect(jsonPath("$.cameras.length()").value(1));
+        publish(admin, floor(admin), plan).andExpect(status().isOk());
     }
 
     private UUID floor(MockHttpSession admin) throws Exception {

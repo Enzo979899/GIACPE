@@ -20,6 +20,10 @@ public interface CameraRepository {
 
     void archive(UUID id);
 
+    boolean hasEnabledPlan(UUID id);
+
+    void delete(UUID id);
+
     void appendAuditEvent(String eventType, UUID actorId, Camera before, Camera after);
 
     class DuplicateTechnicalReferenceException extends RuntimeException {

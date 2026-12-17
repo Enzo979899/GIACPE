@@ -1,6 +1,7 @@
 package dev.enzo.giacpe.facility.infrastructure.web;
 
 import dev.enzo.giacpe.TestcontainersConfiguration;
+import dev.enzo.giacpe.alert.detection.communication.application.port.DetectionCommunication;
 import dev.enzo.giacpe.identity.domain.model.ActivationStatus;
 import dev.enzo.giacpe.identity.domain.model.User;
 import dev.enzo.giacpe.identity.domain.model.UserRole;
@@ -60,6 +61,9 @@ class CameraControllerIntegrationTest {
     @Autowired
     private JdbcClient jdbc;
 
+    @Autowired
+    private DetectionCommunication communication;
+
     private final List<UUID> userIds = new ArrayList<>();
     private final List<UUID> cameraIds = new ArrayList<>();
 
@@ -72,6 +76,7 @@ class CameraControllerIntegrationTest {
             jdbc.sql("DELETE FROM audit_events WHERE actor_user_id = :id").param("id", id).update();
         }
         for (UUID id : cameraIds) {
+            jdbc.sql("DELETE FROM detection_communication_outages WHERE camera_id = :id").param("id", id).update();
             jdbc.sql("DELETE FROM cameras WHERE id = :id").param("id", id).update();
         }
         for (UUID id : userIds) {
@@ -226,6 +231,42 @@ class CameraControllerIntegrationTest {
         mockMvc.perform(get(CAMERAS + "/{id}", id).session(admin)).andExpect(status().isNotFound());
         assertEquals(true, jdbc.sql("SELECT archived FROM cameras WHERE id = :id")
                 .param("id", id).query(Boolean.class).single());
+    }
+
+    @Test
+    void deletesAnInactiveCameraAndPreservesItsAuditHistory() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        UUID id = createCamera(admin, "delete-camera", "ACTIVE");
+        mockMvc.perform(delete(CAMERAS + "/{id}", id).param("permanent", "true").session(admin).with(csrf()))
+                .andExpect(status().isConflict());
+        updateCamera(admin, id, "delete-camera", "INACTIVE");
+        mockMvc.perform(delete(CAMERAS + "/{id}", id).param("permanent", "true").session(admin).with(csrf()))
+                .andExpect(status().isNoContent());
+        assertEquals(0, jdbc.sql("SELECT count(*) FROM cameras WHERE id = :id")
+                .param("id", id).query(Integer.class).single());
+        assertEquals(1, jdbc.sql("""
+                SELECT count(*) FROM audit_events WHERE subject_camera_id = :id AND event_type = 'CAMERA_DELETED'
+                """).param("id", id).query(Integer.class).single());
+    }
+
+    @Test
+    void requiresArchivingACameraWithOnlyCommunicationOutageHistory() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        UUID id = createCamera(admin, "camera-with-outage", "ACTIVE");
+        UUID outageId = UUID.randomUUID();
+        communication.reportFailure(id, outageId, "Connection lost");
+        updateCamera(admin, id, "camera-with-outage", "INACTIVE");
+
+        mockMvc.perform(delete(CAMERAS + "/{id}", id).param("permanent", "true").session(admin).with(csrf()))
+                .andExpect(status().isConflict())
+                .andExpect(status().reason("Cameras with operational history must be archived"));
+        mockMvc.perform(get(CAMERAS + "/{id}", id).session(admin)).andExpect(status().isOk());
+
+        mockMvc.perform(delete(CAMERAS + "/{id}", id).session(admin).with(csrf()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get(CAMERAS + "/{id}", id).session(admin)).andExpect(status().isNotFound());
+        assertEquals(id, jdbc.sql("SELECT camera_id FROM detection_communication_outages WHERE id = :id")
+                .param("id", outageId).query(UUID.class).single());
     }
 
     @Test

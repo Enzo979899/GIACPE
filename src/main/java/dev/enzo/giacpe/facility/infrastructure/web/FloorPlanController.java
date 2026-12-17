@@ -72,8 +72,21 @@ public class FloorPlanController {
     }
 
     @GetMapping("/floor-plans")
-    public List<PlanResponse> listPlans() {
-        return plans.plans().stream().map(PlanResponse::from).toList();
+    public List<PlanResponse> listPlans(@RequestParam(defaultValue = "false") boolean archived) {
+        return (archived ? plans.archivedPlans() : plans.plans()).stream().map(PlanResponse::from).toList();
+    }
+
+    @PutMapping("/floor-plans/{planId}/restoration")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void restorePlan(@PathVariable UUID planId) {
+        plans.restorePlan(planId);
+    }
+
+    @PostMapping("/floor-plans/{planId}/cameras")
+    @ResponseStatus(HttpStatus.CREATED)
+    public PositionResponse createCamera(@PathVariable UUID planId,
+                                         @Valid @RequestBody CameraController.CameraRequest request) {
+        return PositionResponse.from(plans.createCamera(planId, request.technicalReference(), request.status()));
     }
 
     @PostMapping(path = "/floor-plans", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -109,8 +122,8 @@ public class FloorPlanController {
 
     @DeleteMapping("/floors/{floorId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void archiveFloor(@PathVariable UUID floorId) {
-        plans.archiveFloor(floorId);
+    public void deleteFloor(@PathVariable UUID floorId) {
+        plans.deleteFloor(floorId);
     }
 
     @DeleteMapping("/floor-plans/{planId}")

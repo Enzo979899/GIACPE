@@ -7,7 +7,7 @@ public final class FloorPlanAudit {
 
     private FloorPlanAudit() {}
 
-    public sealed interface FloorEvent permits FloorCreated, FloorPlanPublished, FloorPlanDisabled, FloorArchived {}
+    public sealed interface FloorEvent permits FloorCreated, FloorPlanPublished, FloorPlanDisabled, FloorArchived, FloorDeleted {}
 
     public sealed interface PlanEvent permits PlanCreated, PlanArchived, PositionChanged {}
 
@@ -16,6 +16,8 @@ public final class FloorPlanAudit {
     public record FloorPlanPublished(UUID previousPlanId, UUID planId, boolean positionsReviewed) implements FloorEvent {}
 
     public record FloorPlanDisabled(UUID planId) implements FloorEvent {}
+
+    public record FloorDeleted(UUID previousPlanId) implements FloorEvent {}
 
     public record FloorArchived(UUID previousPlanId) implements FloorEvent {}
 
