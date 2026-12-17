@@ -113,6 +113,8 @@ class DetectionIngestionIntegrationTest {
             jdbc.sql("DELETE FROM incidents WHERE camera_id = :camera").param("camera", CAMERA).update();
             jdbc.sql("DELETE FROM alerts WHERE camera_id = :camera").param("camera", CAMERA).update();
         });
+        jdbc.sql("DELETE FROM detection_communication_outages WHERE camera_id = :camera")
+                .param("camera", CAMERA).update();
         jdbc.sql("DELETE FROM cameras WHERE id = :camera").param("camera", CAMERA).update();
     }
 
