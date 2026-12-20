@@ -31,3 +31,9 @@ management:
     web:
       exposure:
         include: health,info
+
+giacpe:
+  ai:
+    base-url: ${GIACPE_AI_BASE_URL:http://localhost:8090}
+  video-analysis:
+    download-base-url: ${GIACPE_VIDEO_DOWNLOAD_BASE_URL:http://host.docker.internal:8080}

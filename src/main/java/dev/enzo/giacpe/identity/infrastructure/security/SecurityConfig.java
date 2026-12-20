@@ -120,6 +120,10 @@ public class SecurityConfig {
                                 "/api/incidents/*/history", "/api/incidents/*/report",
                                 "/api/incidents/*/evidence", "/api/incidents/*/evidence/*/content")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER", "FIELD_OFFICER")
+                        .requestMatchers(HttpMethod.POST, "/api/video-analysis/jobs")
+                        .hasRole("GLOBAL_ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/video-analysis/jobs", "/api/video-analysis/jobs/*")
+                        .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
                         .anyRequest().denyAll()
                 )
                 .exceptionHandling(exceptions -> exceptions
