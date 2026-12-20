@@ -4,8 +4,8 @@ spring:
 
   servlet:
     multipart:
-      max-file-size: 10MB
-      max-request-size: 11MB
+      max-file-size: ${GIACPE_MAX_VIDEO_SIZE:1GB}
+      max-request-size: ${GIACPE_MAX_REQUEST_SIZE:1025MB}
 
   jpa:
     hibernate:
@@ -31,3 +31,9 @@ management:
     web:
       exposure:
         include: health,info
+
+giacpe:
+  ai:
+    base-url: ${GIACPE_AI_BASE_URL:http://localhost:8090}
+  video-analysis:
+    download-base-url: ${GIACPE_VIDEO_DOWNLOAD_BASE_URL:http://host.docker.internal:8080}
