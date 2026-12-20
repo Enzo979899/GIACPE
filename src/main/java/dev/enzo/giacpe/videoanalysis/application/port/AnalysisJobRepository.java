@@ -16,6 +16,8 @@ public interface AnalysisJobRepository {
 
     Optional<VideoContent> findContent(UUID id, byte[] downloadTokenHash);
 
+    boolean hasValidDownloadToken(UUID id, byte[] downloadTokenHash);
+
     void markDispatched(UUID id);
 
     void markStatus(UUID id, AnalysisJob.Status status, String result, String errorMessage);

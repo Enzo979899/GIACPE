@@ -70,6 +70,18 @@ class PostgresAnalysisJobRepository implements AnalysisJobRepository {
     }
 
     @Override
+    public boolean hasValidDownloadToken(UUID id, byte[] downloadTokenHash) {
+        return jdbc.sql("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM video_analysis.jobs
+                    WHERE id = :id AND download_token_hash = :tokenHash
+                )
+                """).param("id", id).param("tokenHash", downloadTokenHash)
+                .query(Boolean.class).single();
+    }
+
+    @Override
     public void markDispatched(UUID id) {
         jdbc.sql("""
                 UPDATE video_analysis.jobs SET status = 'DISPATCHED', updated_at = clock_timestamp()

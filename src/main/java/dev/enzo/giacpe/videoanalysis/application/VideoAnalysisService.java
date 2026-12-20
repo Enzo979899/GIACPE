@@ -82,7 +82,7 @@ public class VideoAnalysisService {
     }
 
     public void updateStatus(UUID id, String token, StatusUpdate update) {
-        if (token == null || jobs.findContent(id, hash(token)).isEmpty()) {
+        if (token == null || !jobs.hasValidDownloadToken(id, hash(token))) {
             throw new ApplicationException(FORBIDDEN, "Invalid analysis job token");
         }
         if (update == null || update.status() == null) {
