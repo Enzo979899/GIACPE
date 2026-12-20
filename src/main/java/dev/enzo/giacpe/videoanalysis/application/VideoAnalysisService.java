@@ -2,9 +2,9 @@ package dev.enzo.giacpe.videoanalysis.application;
 
 import dev.enzo.giacpe.facility.application.port.CameraRepository;
 import dev.enzo.giacpe.shared.application.ApplicationException;
-import dev.enzo.giacpe.videoanalysis.application.port.AnalysisJobGateway;
 import dev.enzo.giacpe.videoanalysis.application.port.AnalysisJobRepository;
 import dev.enzo.giacpe.videoanalysis.domain.model.AnalysisJob;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,17 +23,17 @@ import static dev.enzo.giacpe.shared.application.ApplicationException.Kind.*;
 @Service
 public class VideoAnalysisService {
 
-    static final int MAX_BYTES = 50 * 1024 * 1024;
+    static final int MAX_BYTES = 1024 * 1024 * 1024;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final CameraRepository cameras;
     private final AnalysisJobRepository jobs;
-    private final AnalysisJobGateway gateway;
+    private final ApplicationEventPublisher events;
 
-    public VideoAnalysisService(CameraRepository cameras, AnalysisJobRepository jobs, AnalysisJobGateway gateway) {
+    public VideoAnalysisService(CameraRepository cameras, AnalysisJobRepository jobs, ApplicationEventPublisher events) {
         this.cameras = cameras;
         this.jobs = jobs;
-        this.gateway = gateway;
+        this.events = events;
     }
 
     @PreAuthorize("hasRole('GLOBAL_ADMIN')")
@@ -46,11 +46,11 @@ public class VideoAnalysisService {
         }
         if (video == null || video.isEmpty() || video.getSize() > MAX_BYTES
                 || !"video/mp4".equalsIgnoreCase(video.getContentType())) {
-            throw new ApplicationException(INVALID_INPUT, "Only non-empty MP4 videos up to 50 MB are supported");
+            throw new ApplicationException(INVALID_INPUT, "Only non-empty MP4 videos up to 1 GB are supported");
         }
         byte[] content = video.getBytes();
         if (content.length == 0 || content.length > MAX_BYTES) {
-            throw new ApplicationException(INVALID_INPUT, "Only non-empty MP4 videos up to 50 MB are supported");
+            throw new ApplicationException(INVALID_INPUT, "Only non-empty MP4 videos up to 1 GB are supported");
         }
         UUID id = UUID.randomUUID();
         UUID videoId = UUID.randomUUID();
@@ -59,8 +59,7 @@ public class VideoAnalysisService {
                 safeFileName(video.getOriginalFilename()), "video/mp4", content.length, downloadToken,
                 AnalysisJob.Status.QUEUED, null, null, null, null);
         jobs.save(job, content, hash(downloadToken));
-        gateway.submit(job);
-        jobs.markDispatched(id);
+        events.publishEvent(new AnalysisJobCreated(job));
         return jobs.findById(id).orElseThrow(() -> new IllegalStateException("Analysis job disappeared"));
     }
 

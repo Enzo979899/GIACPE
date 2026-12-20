@@ -4,8 +4,8 @@ spring:
 
   servlet:
     multipart:
-      max-file-size: 10MB
-      max-request-size: 11MB
+      max-file-size: ${GIACPE_MAX_VIDEO_SIZE:1GB}
+      max-request-size: ${GIACPE_MAX_REQUEST_SIZE:1025MB}
 
   jpa:
     hibernate:
