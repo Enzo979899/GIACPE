@@ -10,6 +10,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -43,6 +44,12 @@ public class EvidenceController {
     }
 
     record SuppressionRequest(String reason) {}
+
+    @DeleteMapping(INCIDENT_EVIDENCE + "/{evidenceId}")
+    ResponseEntity<Void> deleteIncidentEvidence(@PathVariable UUID incidentId, @PathVariable UUID evidenceId) {
+        writes.deleteForIncident(incidentId, evidenceId);
+        return ResponseEntity.noContent().build();
+    }
 
     @GetMapping(ALERT_EVIDENCE)
     ResponseEntity<List<EvidenceResponse>> forAlert(@PathVariable UUID alertId) {

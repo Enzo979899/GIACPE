@@ -7,6 +7,7 @@ import dev.enzo.giacpe.alert.evidence.application.port.EvidenceEventAccess;
 import dev.enzo.giacpe.alert.evidence.application.port.EvidenceEventAccess.Kind;
 import dev.enzo.giacpe.alert.evidence.application.port.EvidenceMediaStore;
 import dev.enzo.giacpe.alert.evidence.application.port.EvidenceRepository;
+import dev.enzo.giacpe.alert.incident.application.port.AuthorizedIncidentAlertLookup;
 import dev.enzo.giacpe.alert.evidence.domain.model.DetectionEvidence;
 import dev.enzo.giacpe.alert.evidence.domain.model.DetectionEvidence.Failure;
 import dev.enzo.giacpe.alert.evidence.domain.model.DetectionEvidence.Type;
@@ -28,15 +29,18 @@ public class EvidenceWriteService implements CaptureRecorder {
     private final EvidenceEventAccess events;
     private final AlertReviewRepository alerts;
     private final ActiveCentralOperatorLookup operators;
+    private final AuthorizedIncidentAlertLookup incidents;
 
     public EvidenceWriteService(EvidenceRepository evidence, EvidenceMediaStore media,
                                 EvidenceEventAccess events, AlertReviewRepository alerts,
-                                ActiveCentralOperatorLookup operators) {
+                                ActiveCentralOperatorLookup operators,
+                                AuthorizedIncidentAlertLookup incidents) {
         this.evidence = evidence;
         this.media = media;
         this.events = events;
         this.alerts = alerts;
         this.operators = operators;
+        this.incidents = incidents;
     }
 
     @Override
@@ -115,6 +119,13 @@ public class EvidenceWriteService implements CaptureRecorder {
         }
         evidence.suppress(alertId, entry, actorId, justification);
         media.delete(entry.id());
+    }
+
+    @PreAuthorize("hasRole('GLOBAL_ADMIN')")
+    @Transactional
+    public void deleteForIncident(UUID incidentId, UUID evidenceId) {
+        suppress(incidents.alertIdForIncident(incidentId), evidenceId,
+                "Evidence deleted by global administrator");
     }
 
     private void save(EvidenceOrigin origin, UUID id, Type type, String mediaType, Integer size, Failure failure) {

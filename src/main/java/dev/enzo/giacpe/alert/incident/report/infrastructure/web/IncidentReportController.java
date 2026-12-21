@@ -4,6 +4,7 @@ import dev.enzo.giacpe.alert.incident.report.application.IncidentReportService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -31,6 +32,16 @@ public class IncidentReportController {
     @PutMapping
     public ReportResponse complete(@PathVariable UUID id, @Valid @RequestBody ReportRequest request) {
         return ReportResponse.from(reports.complete(id, request.content()));
+    }
+
+    @DeleteMapping("/human")
+    public ReportResponse deleteHuman(@PathVariable UUID id) {
+        return ReportResponse.from(reports.deleteHuman(id));
+    }
+
+    @DeleteMapping("/automatic")
+    public ReportResponse deleteAutomatic(@PathVariable UUID id) {
+        return ReportResponse.from(reports.deleteAutomatic(id));
     }
 
     public record ReportRequest(@NotBlank String content) {}
