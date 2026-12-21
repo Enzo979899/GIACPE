@@ -1144,6 +1144,7 @@ class DetectionIngestionIntegrationTest {
                 .param("event", event).update();
 
         send(start, TOKEN).andExpect(status().isOk());
+        send(body(event, "INICIO", 1, CAMERA, zone), TOKEN).andExpect(status().isConflict());
         send(start.replace("Qwen report", "Different report"), TOKEN).andExpect(status().isConflict());
         assertCounts(1);
     }

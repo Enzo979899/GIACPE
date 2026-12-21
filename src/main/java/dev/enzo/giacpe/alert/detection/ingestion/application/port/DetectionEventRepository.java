@@ -29,10 +29,9 @@ public interface DetectionEventRepository {
                          String aiReportFingerprint) {
 
         public boolean matches(DetectionEvent candidate) {
-            return event.equals(candidate)
-                    || (event.samePayloadExceptAiReport(candidate)
-                    && aiReportFingerprint != null
-                    && aiReportFingerprint.equals(DetectionEvent.aiReportFingerprint(candidate.aiReport())));
+            if (aiReportFingerprint == null) return event.equals(candidate);
+            return event.samePayloadExceptAiReport(candidate)
+                    && aiReportFingerprint.equals(DetectionEvent.aiReportFingerprint(candidate.aiReport()));
         }
     }
 }
