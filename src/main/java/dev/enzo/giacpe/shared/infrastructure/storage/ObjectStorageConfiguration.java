@@ -67,11 +67,13 @@ class ObjectStorageConfiguration {
         }
 
         @Override
-        public void delete(String key) {
+        public boolean delete(String key) {
             try {
                 client.removeObject(RemoveObjectArgs.builder().bucket(bucket).object(key).build());
+                return true;
             } catch (Exception failure) {
                 LOG.warn("Unable to delete object {} from bucket {}", key, bucket, failure);
+                return false;
             }
         }
 

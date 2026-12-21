@@ -36,7 +36,9 @@ class ObjectStorageEvidenceMediaStore implements EvidenceMediaStore {
 
     @Override
     public void delete(UUID evidenceId) {
-        storage.delete(key(evidenceId));
+        if (!storage.delete(key(evidenceId))) {
+            throw new IllegalStateException("Unable to delete evidence object");
+        }
         jdbc.sql("DELETE FROM evidence_media.assets WHERE id = :id").param("id", evidenceId).update();
     }
 

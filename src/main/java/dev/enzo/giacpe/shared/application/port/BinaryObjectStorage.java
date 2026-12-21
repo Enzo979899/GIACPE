@@ -8,5 +8,5 @@ public interface BinaryObjectStorage {
 
     Optional<byte[]> get(String key);
 
-    void delete(String key);
+    boolean delete(String key);
 }
