@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import tools.jackson.databind.JsonNode;
 
 import java.util.UUID;
 import java.util.List;
@@ -59,9 +60,17 @@ public class VideoAnalysisController {
     ResponseEntity<Void> status(@PathVariable UUID id,
                                 @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false)
                                 String authorization,
-                                @RequestBody VideoAnalysisService.StatusUpdate update) {
-        service.updateStatus(id, bearer(authorization), update);
+                                @RequestBody StatusRequest update) {
+        service.updateStatus(id, bearer(authorization), update.toUpdate());
         return ResponseEntity.noContent().build();
+    }
+
+    record StatusRequest(String status, JsonNode result, String error) {
+        VideoAnalysisService.StatusUpdate toUpdate() {
+            String json = result == null || result.isNull() ? null
+                    : result.isTextual() ? result.asText() : result.toString();
+            return new VideoAnalysisService.StatusUpdate(status, json, error);
+        }
     }
 
     private static String bearer(String authorization) {
