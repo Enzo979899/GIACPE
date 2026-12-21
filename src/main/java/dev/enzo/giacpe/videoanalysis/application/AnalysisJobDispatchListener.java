@@ -28,7 +28,7 @@ class AnalysisJobDispatchListener {
             gateway.submit(job);
             jobs.markDispatched(job.id());
         } catch (RuntimeException exception) {
-            jobs.markStatus(job.id(), AnalysisJob.Status.FAILED, null, errorMessage(exception));
+            jobs.markDispatchFailed(job.id(), errorMessage(exception));
         }
     }
 

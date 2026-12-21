@@ -35,16 +35,16 @@ public class IncidentReportController {
 
     public record ReportRequest(@NotBlank String content) {}
 
-    public record ReportResponse(UUID incidentId, UUID alertId, String status, UUID authorId,
-                                 String content, Instant completedAt) {
+    public record ReportResponse(UUID incidentId, UUID alertId, String status, String aiReport,
+                                 UUID authorId, String content, Instant completedAt) {
 
         private static ReportResponse from(IncidentReportService.Document document) {
             var report = document.report();
             return report == null
                     ? new ReportResponse(document.incidentId(), document.alertId(), document.status().name(),
-                            null, null, null)
+                        document.aiReport(), null, null, null)
                     : new ReportResponse(document.incidentId(), document.alertId(), document.status().name(),
-                            report.authorId(), report.content(), report.completedAt());
+                            document.aiReport(), report.authorId(), report.content(), report.completedAt());
         }
     }
 }

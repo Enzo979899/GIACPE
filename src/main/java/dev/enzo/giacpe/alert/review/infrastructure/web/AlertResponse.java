@@ -6,7 +6,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 public record AlertResponse(UUID id, UUID cameraId, Instant detectedAt, String detectionType,
-                            String maxPriority, String status, boolean evidenceAvailable) {
+                            String maxPriority, String status, boolean evidenceAvailable, String aiReport) {
 
     static AlertResponse from(Alert alert) {
         String status = switch (alert.status()) {
@@ -15,7 +15,7 @@ public record AlertResponse(UUID id, UUID cameraId, Instant detectedAt, String d
             case DISCARDED -> "DISCARDED";
         };
         return new AlertResponse(alert.id(), alert.cameraId(), alert.detectedAt(),
-                alert.detectionType(), priorityValue(alert.maxPriority()), status, alert.evidenceAvailable());
+                alert.detectionType(), priorityValue(alert.maxPriority()), status, alert.evidenceAvailable(), alert.aiReport());
     }
 
     static String priorityValue(Alert.Priority priority) {

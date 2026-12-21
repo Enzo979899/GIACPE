@@ -4,12 +4,18 @@ import dev.enzo.giacpe.videoanalysis.application.port.AnalysisJobRepository;
 import dev.enzo.giacpe.videoanalysis.domain.model.AnalysisJob;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.stereotype.Repository;
 
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.List;
 import java.util.UUID;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 
 @Repository
 class PostgresAnalysisJobRepository implements AnalysisJobRepository {
@@ -29,23 +35,35 @@ class PostgresAnalysisJobRepository implements AnalysisJobRepository {
             row.getObject("updated_at", OffsetDateTime.class).toInstant());
 
     private final JdbcClient jdbc;
+    private final JdbcTemplate template;
 
-    PostgresAnalysisJobRepository(JdbcClient jdbc) {
+    PostgresAnalysisJobRepository(JdbcClient jdbc, JdbcTemplate template) {
         this.jdbc = jdbc;
+        this.template = template;
     }
 
     @Override
-    public void save(AnalysisJob job, byte[] content, byte[] downloadTokenHash) {
-        jdbc.sql("""
+    public void save(AnalysisJob job, InputStream content, byte[] downloadTokenHash) {
+        template.execute((ConnectionCallback<Void>) connection -> {
+            try (var statement = connection.prepareStatement("""
                 INSERT INTO video_analysis.jobs
                     (id, video_id, camera_id, file_name, media_type, size_bytes, content,
                      download_token_hash, status)
-                VALUES (:id, :videoId, :cameraId, :fileName, :mediaType, :size, :content,
-                        :tokenHash, :status)
-                """).param("id", job.id()).param("videoId", job.videoId()).param("cameraId", job.cameraId())
-                .param("fileName", job.fileName()).param("mediaType", job.mediaType()).param("size", job.sizeBytes())
-                .param("content", content).param("tokenHash", downloadTokenHash)
-                .param("status", job.status().name()).update();
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """)) {
+                statement.setObject(1, job.id());
+                statement.setObject(2, job.videoId());
+                statement.setObject(3, job.cameraId());
+                statement.setString(4, job.fileName());
+                statement.setString(5, job.mediaType());
+                statement.setInt(6, job.sizeBytes());
+                statement.setBinaryStream(7, content, job.sizeBytes());
+                statement.setBytes(8, downloadTokenHash);
+                statement.setString(9, job.status().name());
+                statement.executeUpdate();
+            }
+            return null;
+        });
     }
 
     @Override
@@ -59,14 +77,44 @@ class PostgresAnalysisJobRepository implements AnalysisJobRepository {
     }
 
     @Override
-    public Optional<VideoContent> findContent(UUID id, byte[] downloadTokenHash) {
-        return jdbc.sql("""
-                SELECT file_name, media_type, content
-                FROM video_analysis.jobs
-                WHERE id = :id AND download_token_hash = :tokenHash
-                """).param("id", id).param("tokenHash", downloadTokenHash)
-                .query((row, number) -> new VideoContent(row.getString("file_name"),
-                        row.getString("media_type"), row.getBytes("content"))).optional();
+    public boolean streamContent(UUID id, byte[] downloadTokenHash, OutputStream output) throws IOException {
+        try {
+            return Boolean.TRUE.equals(template.execute((ConnectionCallback<Boolean>) connection -> {
+                try (var statement = connection.prepareStatement("""
+                        SELECT size_bytes, substring(content from ? for ?) AS part
+                        FROM video_analysis.jobs WHERE id = ? AND download_token_hash = ?
+                        """)) {
+                    int offset = 1;
+                    int size = -1;
+                    do {
+                        statement.setInt(1, offset);
+                        statement.setInt(2, 1024 * 1024);
+                        statement.setObject(3, id);
+                        statement.setBytes(4, downloadTokenHash);
+                        try (var result = statement.executeQuery()) {
+                            if (!result.next()) {
+                                if (offset == 1) return false;
+                                throw new UncheckedIOException(new IOException("Video disappeared while downloading"));
+                            }
+                            size = result.getInt("size_bytes");
+                            byte[] part = result.getBytes("part");
+                            if (part == null || part.length == 0) {
+                                throw new UncheckedIOException(new IOException("Unexpected end of video content"));
+                            }
+                            try {
+                                output.write(part);
+                            } catch (IOException error) {
+                                throw new UncheckedIOException(error);
+                            }
+                            offset += part.length;
+                        }
+                    } while (offset <= size);
+                    return true;
+                }
+            }));
+        } catch (UncheckedIOException error) {
+            throw error.getCause();
+        }
     }
 
     @Override
@@ -90,13 +138,47 @@ class PostgresAnalysisJobRepository implements AnalysisJobRepository {
     }
 
     @Override
-    public void markStatus(UUID id, AnalysisJob.Status status, String result, String errorMessage) {
-        jdbc.sql("""
+    public boolean markStatus(UUID id, byte[] tokenHash, AnalysisJob.Status status, String result, String errorMessage) {
+        return jdbc.sql("""
                 UPDATE video_analysis.jobs
                 SET status = :status, result = CAST(:result AS jsonb), error_message = :error,
                     updated_at = clock_timestamp()
-                WHERE id = :id
+                WHERE id = :id AND download_token_hash = :tokenHash
+                  AND ((:status = 'RUNNING' AND status IN ('QUEUED', 'DISPATCHED'))
+                    OR (:status IN ('SUCCEEDED', 'FAILED') AND status = 'RUNNING'))
                 """).param("id", id).param("status", status.name()).param("result", result)
-                .param("error", errorMessage).update();
+                .param("tokenHash", tokenHash).param("error", errorMessage).update() == 1;
+    }
+
+    @Override
+    public void markDispatchFailed(UUID id, String errorMessage) {
+        jdbc.sql("""
+                UPDATE video_analysis.jobs SET status = 'FAILED',
+                    error_message = left('DISPATCH_FAILED: ' || :error, 500), updated_at = clock_timestamp()
+                WHERE id = :id AND status = 'QUEUED'
+                """).param("id", id).param("error", errorMessage).update();
+    }
+
+    @Override
+    public boolean completeForCamera(UUID id, UUID cameraId, String result) {
+        return jdbc.sql("""
+                UPDATE video_analysis.jobs
+                SET status = 'SUCCEEDED', result = CAST(:result AS jsonb), error_message = NULL,
+                    updated_at = clock_timestamp()
+                WHERE id = :id AND camera_id = :camera
+                  AND (status = 'RUNNING'
+                       OR (status = 'SUCCEEDED' AND result = CAST(:result AS jsonb)))
+                """).param("id", id).param("camera", cameraId).param("result", result).update() == 1;
+    }
+
+    @Override
+    public boolean rotateForRecovery(UUID id, UUID cameraId, byte[] tokenHash) {
+        return jdbc.sql("""
+                UPDATE video_analysis.jobs SET status = 'DISPATCHED', download_token_hash = :tokenHash,
+                    error_message = NULL, updated_at = clock_timestamp()
+                WHERE id = :id AND camera_id = :camera
+                  AND (status IN ('QUEUED', 'DISPATCHED', 'RUNNING')
+                       OR (status = 'FAILED' AND error_message LIKE 'DISPATCH_FAILED:%'))
+                """).param("id", id).param("camera", cameraId).param("tokenHash", tokenHash).update() == 1;
     }
 }

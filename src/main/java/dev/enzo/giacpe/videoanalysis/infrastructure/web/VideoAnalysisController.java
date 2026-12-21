@@ -16,6 +16,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+import tools.jackson.databind.JsonNode;
 
 import java.util.UUID;
 import java.util.List;
@@ -47,21 +49,31 @@ public class VideoAnalysisController {
     }
 
     @GetMapping("/api/video-analysis/jobs/{id}/video")
-    ResponseEntity<byte[]> video(@PathVariable UUID id,
+    ResponseEntity<StreamingResponseBody> video(@PathVariable UUID id,
                                  @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false)
                                  String authorization) {
-        var content = service.download(id, bearer(authorization));
+        var token = bearer(authorization);
+        var content = service.authorizeDownload(id, token);
+        StreamingResponseBody body = output -> service.downloadTo(id, token, output);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .contentType(MediaType.parseMediaType(content.mediaType())).body(content.content());
+                .contentType(MediaType.parseMediaType(content.mediaType())).contentLength(content.sizeBytes()).body(body);
     }
 
     @PutMapping(path = "/api/video-analysis/jobs/{id}/status", consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<Void> status(@PathVariable UUID id,
                                 @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false)
                                 String authorization,
-                                @RequestBody VideoAnalysisService.StatusUpdate update) {
-        service.updateStatus(id, bearer(authorization), update);
+                                @RequestBody StatusRequest update) {
+        service.updateStatus(id, bearer(authorization), update.toUpdate());
         return ResponseEntity.noContent().build();
+    }
+
+    record StatusRequest(String status, JsonNode result, String error) {
+        VideoAnalysisService.StatusUpdate toUpdate() {
+            String json = result == null || result.isNull() ? null
+                    : result.isTextual() ? result.asText() : result.toString();
+            return new VideoAnalysisService.StatusUpdate(status, json, error);
+        }
     }
 
     private static String bearer(String authorization) {

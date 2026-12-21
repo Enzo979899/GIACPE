@@ -58,7 +58,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties = {"giacpe.detection-communication.timeout=5m",
+@SpringBootTest(properties = {"giacpe.detection-communication.enabled=true", "giacpe.detection-communication.timeout=5m",
         "giacpe.detection-communication.check-interval=1h"})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -82,6 +82,120 @@ class DetectionIngestionIntegrationTest {
     private final UUID event = UUID.randomUUID();
     private final UUID situation = UUID.randomUUID();
     private final List<UUID> recipients = new ArrayList<>();
+
+    @Test
+    void unassociatedEvidenceIsPersistedIdempotentlyForAuthorizedCamera() throws Exception {
+        UUID jobId = UUID.randomUUID();
+        UUID evidenceId = UUID.randomUUID();
+        jdbc.sql("""
+                INSERT INTO video_analysis.jobs (id, video_id, camera_id, file_name, media_type, size_bytes,
+                    content, download_token_hash, status)
+                VALUES (:id, :video, :camera, 'sample.mp4', 'video/mp4', 1, :content, :token, 'RUNNING')
+                """).param("id", jobId).param("video", UUID.randomUUID()).param("camera", CAMERA)
+                .param("content", new byte[]{1}).param("token", new byte[]{1}).update();
+        String path = "/api/detection-events/jobs/" + jobId + "/unassociated-evidence/" + evidenceId;
+        String body = """
+                {"kind":"INITIAL_CAPTURE","mediaType":"image/jpeg","source":"model-a",
+                 "observation":{"detectionType":"GUN","second":1.25,"box":[1,2,3,4]},"contentBase64":"aW1hZ2U="}
+                """;
+        try {
+            mvc.perform(put(path).contentType(APPLICATION_JSON).content(body)).andExpect(status().isUnauthorized());
+            mvc.perform(put(path).header(AUTHORIZATION, "Bearer " + OTHER_TOKEN)
+                            .contentType(APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+            for (int attempt = 0; attempt < 2; attempt++) {
+                mvc.perform(put(path).header(AUTHORIZATION, "Bearer " + TOKEN)
+                                .contentType(APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+            }
+            mvc.perform(put(path).header(AUTHORIZATION, "Bearer " + TOKEN)
+                            .contentType(APPLICATION_JSON).content(body.replace("aW1hZ2U=", "ZGlmZmVyZW50")))
+                    .andExpect(status().isConflict());
+            byte[] stored = jdbc.sql("SELECT content FROM evidence_media.unassociated_video_evidence WHERE id=:id")
+                    .param("id", evidenceId).query(byte[].class).single();
+            org.junit.jupiter.api.Assertions.assertArrayEquals("image".getBytes(StandardCharsets.UTF_8), stored);
+            assertEquals("model-a", jdbc.sql("SELECT source FROM evidence_media.unassociated_video_evidence WHERE id=:id")
+                    .param("id", evidenceId).query(String.class).single());
+            var manager = login(recipient("MANAGER", true));
+            var admin = login(recipient("GLOBAL_ADMIN", true));
+            var officer = login(recipient("FIELD_OFFICER", true));
+            String listPath = "/api/video-analysis/jobs/" + jobId + "/unassociated-evidence";
+            mvc.perform(get(listPath)).andExpect(status().isUnauthorized());
+            mvc.perform(get(listPath).session(officer)).andExpect(status().isForbidden());
+            mvc.perform(get(listPath).session(manager)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].id").value(evidenceId.toString()))
+                    .andExpect(jsonPath("$[0].source").value("model-a"));
+            mvc.perform(get(listPath + "/" + evidenceId + "/content").session(admin))
+                    .andExpect(status().isOk()).andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                    .andExpect(content().bytes("image".getBytes(StandardCharsets.UTF_8)));
+        } finally {
+            jdbc.sql("DELETE FROM evidence_media.unassociated_video_evidence WHERE id=:id").param("id", evidenceId).update();
+            jdbc.sql("DELETE FROM video_analysis.jobs WHERE id=:id").param("id", jobId).update();
+        }
+    }
+
+    @Test
+    void recoveryRotatesJobTokenForMatchingCameraAndDoesNotReopenCompletedJob() throws Exception {
+        UUID jobId = UUID.randomUUID();
+        byte[] oldHash = HexFormat.of().parseHex(hash("old-video-token"));
+        jdbc.sql("""
+                INSERT INTO video_analysis.jobs (id, video_id, camera_id, file_name, media_type, size_bytes,
+                    content, download_token_hash, status)
+                VALUES (:id, :video, :camera, 'sample.mp4', 'video/mp4', 1, :content, :token, 'RUNNING')
+                """).param("id", jobId).param("video", UUID.randomUUID()).param("camera", CAMERA)
+                .param("content", new byte[]{1}).param("token", oldHash).update();
+        String path = "/api/detection-events/jobs/" + jobId + "/recovery";
+        try {
+            mvc.perform(post(path)).andExpect(status().isUnauthorized());
+            mvc.perform(post(path).header(AUTHORIZATION, "Bearer " + OTHER_TOKEN))
+                    .andExpect(status().isForbidden());
+            var response = mvc.perform(post(path).header(AUTHORIZATION, "Bearer " + TOKEN))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("READY")).andReturn();
+            String fresh = new tools.jackson.databind.json.JsonMapper().readTree(response.getResponse().getContentAsString())
+                    .get("videoToken").asText();
+            assertEquals(64, fresh.length());
+            byte[] stored = jdbc.sql("SELECT download_token_hash FROM video_analysis.jobs WHERE id=:id")
+                    .param("id", jobId).query(byte[].class).single();
+            assertFalse(java.util.Arrays.equals(oldHash, stored));
+            assertTrue(java.util.Arrays.equals(HexFormat.of().parseHex(hash(fresh)), stored));
+            mvc.perform(post("/api/detection-events/jobs/" + jobId + "/completion")
+                    .header(AUTHORIZATION, "Bearer " + TOKEN).contentType(APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isForbidden());
+            jdbc.sql("UPDATE video_analysis.jobs SET status='SUCCEEDED', result='{}'::jsonb WHERE id=:id")
+                    .param("id", jobId).update();
+            mvc.perform(post(path).header(AUTHORIZATION, "Bearer " + TOKEN))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("TERMINAL"));
+        } finally {
+            jdbc.sql("DELETE FROM video_analysis.jobs WHERE id = :id").param("id", jobId).update();
+        }
+    }
+
+    @Test
+    void deliveryCompletionRequiresMatchingCameraAndIsIdempotent() throws Exception {
+        UUID jobId = UUID.randomUUID();
+        jdbc.sql("""
+                INSERT INTO video_analysis.jobs (id, video_id, camera_id, file_name, media_type, size_bytes,
+                    content, download_token_hash, status)
+                VALUES (:id, :video, :camera, 'sample.mp4', 'video/mp4', 1, :content, :token, 'RUNNING')
+                """).param("id", jobId).param("video", UUID.randomUUID()).param("camera", CAMERA)
+                .param("content", new byte[]{1}).param("token", new byte[]{1}).update();
+        String path = "/api/detection-events/jobs/" + jobId + "/completion";
+        try {
+            mvc.perform(post(path).contentType(APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isUnauthorized());
+            mvc.perform(post(path).header(AUTHORIZATION, "Bearer " + OTHER_TOKEN)
+                            .contentType(APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isForbidden());
+            for (int attempt = 0; attempt < 2; attempt++) {
+                mvc.perform(post(path).header(AUTHORIZATION, "Bearer " + TOKEN)
+                                .contentType(APPLICATION_JSON).content("{\"status\":\"ALERT_SENT\"}"))
+                        .andExpect(status().isNoContent());
+            }
+            mvc.perform(post(path).header(AUTHORIZATION, "Bearer " + TOKEN)
+                            .contentType(APPLICATION_JSON).content("{\"status\":\"different\"}"))
+                    .andExpect(status().isForbidden());
+        } finally {
+            jdbc.sql("DELETE FROM video_analysis.jobs WHERE id = :id").param("id", jobId).update();
+        }
+    }
 
     @DynamicPropertySource
     static void credentials(DynamicPropertyRegistry registry) {
@@ -141,6 +255,27 @@ class DetectionIngestionIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.cameraId == '%s')].members[0].type", CAMERA)
                         .value(org.hamcrest.Matchers.hasItem("INCIDENT")));
+    }
+
+    @Test
+    void automaticAiReportIsKeptOnAlertAndIncidentDetails() throws Exception {
+        String report = "Qwen confirma una posible pistola.";
+        String request = body(event, "INICIO", 1, CAMERA, zone)
+                .replace("\"detectedAt\"", "\"aiReport\":\"" + report + "\",\"detectedAt\"");
+        send(request, TOKEN).andExpect(status().isCreated());
+        MockHttpSession admin = login(recipient("GLOBAL_ADMIN", true));
+
+        mvc.perform(get("/api/alerts/{id}", alertId()).session(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.alert.aiReport").value(report));
+        mvc.perform(post("/api/alerts/{id}/confirmation", alertId()).session(admin).with(csrf())
+                        .contentType(APPLICATION_JSON).content("{\"justification\":\"Validated with operator review\"}"))
+                .andExpect(status().isCreated());
+        UUID incident = jdbc.sql("SELECT id FROM incidents WHERE alert_id = :alert")
+                .param("alert", alertId()).query(UUID.class).single();
+        mvc.perform(get("/api/incidents/{id}", incident).session(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.aiReport").value(report));
     }
 
     @Test

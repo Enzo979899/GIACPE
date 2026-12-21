@@ -34,11 +34,12 @@ class DetectionCommunicationConfiguration {
             AlertReviewRepository alerts, DetectionCommunicationRepository repository,
             DetectionIngestionNotifier ingestionNotifier, DetectionInterruptionNotifier interruptionNotifier,
             CaptureRecorder evidence, PlatformTransactionManager transactions,
-            @Value("${giacpe.detection-communication.timeout:30s}") Duration timeout) {
+            @Value("${giacpe.detection-communication.timeout:30s}") Duration timeout,
+            @Value("${giacpe.detection-communication.enabled:false}") boolean communicationEnabled) {
         var clock = Clock.systemUTC();
         var communication = new DetectionCommunicationService(repository, cameras, interruptionNotifier, clock, timeout);
         var ingestion = new DetectionIngestionService(events, cameras, alerts, communication,
-                ingestionNotifier, clock, evidence);
+                ingestionNotifier, clock, evidence, communicationEnabled);
         return new TransactionalDetectionUseCases(ingestion, communication, transactions);
     }
 }
