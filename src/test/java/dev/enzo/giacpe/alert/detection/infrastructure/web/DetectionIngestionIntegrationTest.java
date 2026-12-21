@@ -1136,6 +1136,19 @@ class DetectionIngestionIntegrationTest {
     }
 
     @Test
+    void deletedAiReportStillAllowsExactEventReplay() throws Exception {
+        String start = body(event, "INICIO", 1, CAMERA, zone)
+                .replace("\"detectedAt\"", "\"aiReport\":\"Qwen report\",\"detectedAt\"");
+        send(start, TOKEN).andExpect(status().isCreated());
+        jdbc.sql("UPDATE detection_events SET ai_report = NULL WHERE event_id = :event")
+                .param("event", event).update();
+
+        send(start, TOKEN).andExpect(status().isOk());
+        send(start.replace("Qwen report", "Different report"), TOKEN).andExpect(status().isConflict());
+        assertCounts(1);
+    }
+
+    @Test
     void rejectsInvalidInputAndUnauthorizedOrInactiveOrigins() throws Exception {
         String start = body(event, "INICIO", 1, CAMERA, zone);
         mvc.perform(post(DetectionIngestionController.PATH).contentType(APPLICATION_JSON).content(start))

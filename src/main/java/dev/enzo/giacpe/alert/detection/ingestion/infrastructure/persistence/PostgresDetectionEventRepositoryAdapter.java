@@ -23,7 +23,8 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
 
     private static final String SELECT_EVENT = """
             SELECT event_id, situation_id, kind, sequence, alert_id, camera_id,
-                     detection_type, priority, detected_at, received_at, official_priority, end_reason, recovered, previous_max_priority, ai_report
+                     detection_type, priority, detected_at, received_at, official_priority, end_reason, recovered,
+                     previous_max_priority, ai_report, ai_report_fingerprint
             FROM detection_events
             """;
 
@@ -41,7 +42,8 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
                     row.getObject("alert_id", UUID.class),
                     row.getObject("received_at", OffsetDateTime.class).toInstant(),
                     readPriority(row.getString("official_priority")),
-                    readPriority(row.getString("previous_max_priority")));
+                    readPriority(row.getString("previous_max_priority")),
+                    row.getString("ai_report_fingerprint"));
 
     private final JdbcClient jdbc;
 
@@ -99,10 +101,11 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
         jdbc.sql("""
                 INSERT INTO detection_events (event_id, situation_id, kind, sequence, alert_id, camera_id,
                                               detection_type, priority, detected_at, received_at,
-                                              official_priority, end_reason, recovered, previous_max_priority, ai_report)
+                                              official_priority, end_reason, recovered, previous_max_priority, ai_report,
+                                              ai_report_fingerprint)
                 VALUES (:event, :situation, :kind, :sequence, :alert, :camera,
                         :type, :priority, :detected, :received, :officialPriority, :endReason,
-                        :recovered, :previousMaxPriority, :aiReport)
+                        :recovered, :previousMaxPriority, :aiReport, :aiReportFingerprint)
                 """).param("event", event.eventId()).param("situation", event.situationId())
                 .param("kind", event.kind().name()).param("sequence", event.sequence()).param("alert", accepted.alertId())
                 .param("camera", event.cameraId()).param("type", event.detectionType())
@@ -111,7 +114,10 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
                 .param("officialPriority", priorityName(accepted.officialPriority()))
                 .param("endReason", event.endReason()).param("recovered", event.recovered())
                 .param("previousMaxPriority", priorityName(accepted.previousMaxPriority()))
-                .param("aiReport", event.aiReport()).update();
+                .param("aiReport", event.aiReport())
+                .param("aiReportFingerprint", accepted.aiReportFingerprint() == null
+                        ? DetectionEvent.aiReportFingerprint(event.aiReport()) : accepted.aiReportFingerprint())
+                .update();
 
         jdbc.sql("""
                 INSERT INTO alert_history (alert_id, occurred_at, description)

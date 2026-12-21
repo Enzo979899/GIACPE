@@ -25,5 +25,14 @@ public interface DetectionEventRepository {
     Optional<Incident> raisePriority(UUID alertId, Alert.Priority priority);
 
     record AcceptedEvent(DetectionEvent event, UUID alertId, Instant receivedAt,
-                         Alert.Priority officialPriority, Alert.Priority previousMaxPriority) {}
+                         Alert.Priority officialPriority, Alert.Priority previousMaxPriority,
+                         String aiReportFingerprint) {
+
+        public boolean matches(DetectionEvent candidate) {
+            return event.equals(candidate)
+                    || (event.samePayloadExceptAiReport(candidate)
+                    && aiReportFingerprint != null
+                    && aiReportFingerprint.equals(DetectionEvent.aiReportFingerprint(candidate.aiReport())));
+        }
+    }
 }
