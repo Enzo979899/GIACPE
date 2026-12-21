@@ -13,5 +13,5 @@ public interface IncidentQuery {
 
     Optional<View> find(UUID incidentId, Optional<UUID> officerScope);
 
-    record View(Incident incident, Status humanReportStatus) {}
+    record View(Incident incident, Status humanReportStatus, String aiReport) {}
 }

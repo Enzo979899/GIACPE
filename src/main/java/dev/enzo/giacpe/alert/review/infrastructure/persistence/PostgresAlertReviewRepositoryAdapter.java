@@ -16,7 +16,7 @@ import java.util.UUID;
 public class PostgresAlertReviewRepositoryAdapter implements AlertReviewRepository {
 
     private static final String SELECT_ALERT = """
-            SELECT id, camera_id, detected_at, detection_type, max_priority, status, evidence_available
+            SELECT id, camera_id, detected_at, detection_type, max_priority, status, evidence_available, ai_report
             FROM alerts
             """;
 
@@ -27,7 +27,7 @@ public class PostgresAlertReviewRepositoryAdapter implements AlertReviewReposito
             rs.getString("detection_type"),
             Alert.Priority.valueOf(rs.getString("max_priority")),
             Alert.Status.valueOf(rs.getString("status")),
-            rs.getBoolean("evidence_available"));
+            rs.getBoolean("evidence_available"), rs.getString("ai_report"));
 
     private final JdbcClient jdbc;
 

@@ -130,13 +130,13 @@ public class DetectionIngestionService implements DetectionIngestion {
 
         var priority = DetectionPriority.forType(event.detectionType());
         Alert alert = new Alert(UUID.randomUUID(), event.cameraId(), event.detectedAt(),
-                event.detectionType(), priority, Alert.Status.PENDING, false);
+                event.detectionType(), priority, Alert.Status.PENDING, false, event.aiReport());
         AcceptedEvent accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority, null);
         events.insertStart(accepted, alert, new Alert.HistoryEntry(receivedAt, "Detection tracking started"));
         if (evidence.record(evidenceOrigin(event), INITIAL_CAPTURE, capture)) {
             events.markEvidenceAvailable(alert.id());
             alert = new Alert(alert.id(), alert.cameraId(), alert.detectedAt(),
-                    alert.detectionType(), priority, alert.status(), true);
+                    alert.detectionType(), priority, alert.status(), true, alert.aiReport());
         }
         notifier.alertCreated(alert, receivedAt);
         return new Receipt(accepted, false);
@@ -187,6 +187,10 @@ public class DetectionIngestionService implements DetectionIngestion {
                 || event.detectionType().length() > 255 || event.detectionType().indexOf(0) >= 0
                 || event.detectedAt() == null) {
             throw new ApplicationException(INVALID_INPUT, "Invalid or missing detection event fields");
+        }
+        if (event.aiReport() != null && (event.kind() != INICIO || event.aiReport().isBlank()
+                || event.aiReport().length() > 20_000 || event.aiReport().indexOf(0) >= 0)) {
+            throw new ApplicationException(INVALID_INPUT, "AI report is only allowed on INICIO and must be valid text");
         }
         String endReason = event.endReason();
         if (event.kind() == FIN_SEGUIMIENTO) {

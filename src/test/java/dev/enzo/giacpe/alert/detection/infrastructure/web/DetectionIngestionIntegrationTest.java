@@ -258,6 +258,27 @@ class DetectionIngestionIntegrationTest {
     }
 
     @Test
+    void automaticAiReportIsKeptOnAlertAndIncidentDetails() throws Exception {
+        String report = "Qwen confirma una posible pistola.";
+        String request = body(event, "INICIO", 1, CAMERA, zone)
+                .replace("\"detectedAt\"", "\"aiReport\":\"" + report + "\",\"detectedAt\"");
+        send(request, TOKEN).andExpect(status().isCreated());
+        MockHttpSession admin = login(recipient("GLOBAL_ADMIN", true));
+
+        mvc.perform(get("/api/alerts/{id}", alertId()).session(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.alert.aiReport").value(report));
+        mvc.perform(post("/api/alerts/{id}/confirmation", alertId()).session(admin).with(csrf())
+                        .contentType(APPLICATION_JSON).content("{\"justification\":\"Validated with operator review\"}"))
+                .andExpect(status().isCreated());
+        UUID incident = jdbc.sql("SELECT id FROM incidents WHERE alert_id = :alert")
+                .param("alert", alertId()).query(UUID.class).single();
+        mvc.perform(get("/api/incidents/{id}", incident).session(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.aiReport").value(report));
+    }
+
+    @Test
     void simulatedVideoProducerUsesTheSameContractForTwoSituationsOfTheSameType() throws Exception {
         MockHttpSession admin = login(recipient("GLOBAL_ADMIN", true));
         mvc.perform(put("/api/cameras/{id}/video-source", CAMERA).session(admin).with(csrf())

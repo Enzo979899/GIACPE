@@ -21,8 +21,9 @@ public class PostgresIncidentRepositoryAdapter implements IncidentActivationRepo
         IncidentQuery, IncidentResolutionRepository {
 
     private static final String SELECT_VIEW = """
-            SELECT i.*, EXISTS (SELECT 1 FROM incident_reports r WHERE r.incident_id = i.id) AS has_report
-            FROM incidents i
+            SELECT i.*, a.ai_report,
+                   EXISTS (SELECT 1 FROM incident_reports r WHERE r.incident_id = i.id) AS has_report
+            FROM incidents i JOIN alerts a ON a.id = i.alert_id
             """;
 
     private static final RowMapper<View> VIEW = (row, index) -> {
@@ -31,7 +32,7 @@ public class PostgresIncidentRepositoryAdapter implements IncidentActivationRepo
         if (incident.status() == Incident.Status.RESOLVED) {
             reportStatus = row.getBoolean("has_report") ? Status.COMPLETED : Status.PENDING;
         }
-        return new View(incident, reportStatus);
+        return new View(incident, reportStatus, row.getString("ai_report"));
     };
 
     private final JdbcClient jdbc;
@@ -130,7 +131,6 @@ public class PostgresIncidentRepositoryAdapter implements IncidentActivationRepo
     @Override
     public List<View> list(Optional<UUID> officerScope, boolean archived) {
         return jdbc.sql(SELECT_VIEW + """
-                JOIN alerts a ON a.id = i.alert_id
                 WHERE (a.archived_at IS NOT NULL) = :archived
                   AND (CAST(:officerId AS uuid) IS NULL OR i.responsible_officer_id = :officerId)
                 ORDER BY a.archived_at DESC, i.id
@@ -140,8 +140,8 @@ public class PostgresIncidentRepositoryAdapter implements IncidentActivationRepo
     @Override
     public Optional<View> find(UUID incidentId, Optional<UUID> officerScope) {
         return jdbc.sql(SELECT_VIEW + """
-                WHERE id = :id
-                AND (CAST(:officerId AS uuid) IS NULL OR responsible_officer_id = :officerId)
+                WHERE i.id = :id
+                AND (CAST(:officerId AS uuid) IS NULL OR i.responsible_officer_id = :officerId)
                 """).param("id", incidentId).param("officerId", officerScope.orElse(null)).query(VIEW).optional();
     }
 }

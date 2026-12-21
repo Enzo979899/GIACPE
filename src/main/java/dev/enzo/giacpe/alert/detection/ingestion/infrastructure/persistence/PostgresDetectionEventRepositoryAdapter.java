@@ -23,7 +23,7 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
 
     private static final String SELECT_EVENT = """
             SELECT event_id, situation_id, kind, sequence, alert_id, camera_id,
-                   detection_type, priority, detected_at, received_at, official_priority, end_reason, recovered, previous_max_priority
+                     detection_type, priority, detected_at, received_at, official_priority, end_reason, recovered, previous_max_priority, ai_report
             FROM detection_events
             """;
 
@@ -37,7 +37,7 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
                     row.getString("detection_type"),
                     readPriority(row.getString("priority")),
                     row.getObject("detected_at", OffsetDateTime.class).toInstant(),
-                    row.getString("end_reason"), row.getBoolean("recovered")),
+                    row.getString("end_reason"), row.getBoolean("recovered"), row.getString("ai_report")),
                     row.getObject("alert_id", UUID.class),
                     row.getObject("received_at", OffsetDateTime.class).toInstant(),
                     readPriority(row.getString("official_priority")),
@@ -77,12 +77,12 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
     public void insertStart(AcceptedEvent accepted, Alert alert, Alert.HistoryEntry history) {
         jdbc.sql("""
                 INSERT INTO alerts (id, camera_id, detected_at, detection_type, max_priority,
-                                    status, evidence_available)
-                VALUES (:id, :camera, :detected, :type, :priority, :status, :evidence)
+                                    status, evidence_available, ai_report)
+                VALUES (:id, :camera, :detected, :type, :priority, :status, :evidence, :aiReport)
                 """).param("id", alert.id()).param("camera", alert.cameraId())
                 .param("detected", alert.detectedAt().atOffset(ZoneOffset.UTC)).param("type", alert.detectionType())
                 .param("priority", alert.maxPriority().name()).param("status", alert.status().name())
-                .param("evidence", alert.evidenceAvailable()).update();
+                .param("evidence", alert.evidenceAvailable()).param("aiReport", alert.aiReport()).update();
 
         append(accepted, history);
     }
@@ -99,10 +99,10 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
         jdbc.sql("""
                 INSERT INTO detection_events (event_id, situation_id, kind, sequence, alert_id, camera_id,
                                               detection_type, priority, detected_at, received_at,
-                                              official_priority, end_reason, recovered, previous_max_priority)
+                                              official_priority, end_reason, recovered, previous_max_priority, ai_report)
                 VALUES (:event, :situation, :kind, :sequence, :alert, :camera,
                         :type, :priority, :detected, :received, :officialPriority, :endReason,
-                        :recovered, :previousMaxPriority)
+                        :recovered, :previousMaxPriority, :aiReport)
                 """).param("event", event.eventId()).param("situation", event.situationId())
                 .param("kind", event.kind().name()).param("sequence", event.sequence()).param("alert", accepted.alertId())
                 .param("camera", event.cameraId()).param("type", event.detectionType())
@@ -110,7 +110,8 @@ public class PostgresDetectionEventRepositoryAdapter implements DetectionEventRe
                 .param("received", accepted.receivedAt().atOffset(ZoneOffset.UTC))
                 .param("officialPriority", priorityName(accepted.officialPriority()))
                 .param("endReason", event.endReason()).param("recovered", event.recovered())
-                .param("previousMaxPriority", priorityName(accepted.previousMaxPriority())).update();
+                .param("previousMaxPriority", priorityName(accepted.previousMaxPriority()))
+                .param("aiReport", event.aiReport()).update();
 
         jdbc.sql("""
                 INSERT INTO alert_history (alert_id, occurred_at, description)

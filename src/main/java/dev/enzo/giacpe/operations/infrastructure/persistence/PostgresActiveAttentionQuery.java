@@ -26,15 +26,15 @@ class PostgresActiveAttentionQuery implements ActiveAttentionQuery {
     @Override
     public List<ActiveAttentionEntry> list(Optional<UUID> officerScope, ActiveAttentionFilter filter) {
         return jdbc.sql("""
-                SELECT id, type, status, max_priority, detected_at, camera_id, responsible_officer_id
+                SELECT id, type, status, max_priority, detected_at, camera_id, responsible_officer_id, ai_report
                 FROM (
                     SELECT a.id, 'ALERT' AS type, a.status, a.max_priority, a.detected_at,
-                           a.camera_id, NULL::uuid AS responsible_officer_id
+                           a.camera_id, NULL::uuid AS responsible_officer_id, a.ai_report
                     FROM alerts a
                     WHERE a.status = 'PENDING' AND CAST(:officer AS uuid) IS NULL
                     UNION ALL
                     SELECT i.id, 'INCIDENT', i.status, i.max_priority, a.detected_at,
-                           i.camera_id, i.responsible_officer_id
+                           i.camera_id, i.responsible_officer_id, a.ai_report
                     FROM incidents i JOIN alerts a ON a.id = i.alert_id
                     WHERE i.status IN ('OPEN', 'IN_PROGRESS')
                       AND (CAST(:officer AS uuid) IS NULL OR i.responsible_officer_id = :officer)
@@ -62,7 +62,8 @@ class PostgresActiveAttentionQuery implements ActiveAttentionQuery {
                         Priority.valueOf(row.getString("max_priority")),
                         row.getObject("detected_at", OffsetDateTime.class).toInstant(),
                         row.getObject("camera_id", UUID.class),
-                        row.getObject("responsible_officer_id", UUID.class)))
+                        row.getObject("responsible_officer_id", UUID.class),
+                        row.getString("ai_report")))
                 .list();
     }
 

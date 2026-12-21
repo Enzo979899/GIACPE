@@ -33,9 +33,10 @@ public class IncidentReportService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Document detail(UUID id) {
-        Incident incident = incidents.detail(id).incident();
+        var view = incidents.detail(id);
+        Incident incident = view.incident();
         requireResolved(incident);
-        return new Document(id, incident.alertId(), reports.find(id).orElse(null));
+        return new Document(id, incident.alertId(), view.aiReport(), reports.find(id).orElse(null));
     }
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
@@ -54,11 +55,11 @@ public class IncidentReportService {
         if (existing.isPresent()) {
             IncidentReport report = existing.get();
             if (report.authorId().equals(author) && report.content().equals(content.strip())) {
-                return new Document(id, incident.alertId(), report);
+                return new Document(id, incident.alertId(), incidents.detail(id).aiReport(), report);
             }
             throw new ApplicationException(CONFLICT, "The human report is already completed");
         }
-        return new Document(id, incident.alertId(), reports.complete(id, author, content.strip()));
+        return new Document(id, incident.alertId(), incidents.detail(id).aiReport(), reports.complete(id, author, content.strip()));
     }
 
     private static void requireResolved(Incident incident) {
@@ -67,7 +68,7 @@ public class IncidentReportService {
         }
     }
 
-    public record Document(UUID incidentId, UUID alertId, IncidentReport report) {
+    public record Document(UUID incidentId, UUID alertId, String aiReport, IncidentReport report) {
 
         public IncidentReport.Status status() {
             return report == null ? IncidentReport.Status.PENDING : IncidentReport.Status.COMPLETED;

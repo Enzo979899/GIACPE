@@ -35,7 +35,7 @@ class DetectionWithoutHeartbeatTest {
                 communication, mock(DetectionIngestionNotifier.class), Clock.fixed(timestamp, ZoneOffset.UTC),
                 evidence, false);
         var event = new DetectionEvent(UUID.randomUUID(), UUID.randomUUID(), DetectionEvent.Kind.INICIO,
-                1, cameraId, "GUN", null, timestamp, null, false);
+                1, cameraId, "GUN", null, timestamp, null, false, null);
 
         assertFalse(service.ingest(event, cameraId).replay());
         verifyNoInteractions(communication);
@@ -58,7 +58,7 @@ class DetectionWithoutHeartbeatTest {
                 communication, mock(DetectionIngestionNotifier.class), Clock.fixed(timestamp, ZoneOffset.UTC),
                 mock(CaptureRecorder.class), true);
         var event = new DetectionEvent(UUID.randomUUID(), UUID.randomUUID(), DetectionEvent.Kind.INICIO,
-                1, cameraId, "GUN", null, timestamp, null, false);
+                1, cameraId, "GUN", null, timestamp, null, false, null);
 
         assertThrows(RuntimeException.class, () -> service.ingest(event, cameraId));
         verify(events, never()).insertStart(any(), any(), any());
