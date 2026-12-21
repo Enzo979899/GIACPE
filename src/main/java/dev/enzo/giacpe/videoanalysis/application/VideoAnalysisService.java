@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -48,17 +49,15 @@ public class VideoAnalysisService {
                 || !"video/mp4".equalsIgnoreCase(video.getContentType())) {
             throw new ApplicationException(INVALID_INPUT, "Only non-empty MP4 videos up to 1 GB are supported");
         }
-        byte[] content = video.getBytes();
-        if (content.length == 0 || content.length > MAX_BYTES) {
-            throw new ApplicationException(INVALID_INPUT, "Only non-empty MP4 videos up to 1 GB are supported");
-        }
         UUID id = UUID.randomUUID();
         UUID videoId = UUID.randomUUID();
         String downloadToken = token();
         var job = new AnalysisJob(id, videoId, cameraId,
-                safeFileName(video.getOriginalFilename()), "video/mp4", content.length, downloadToken,
+                safeFileName(video.getOriginalFilename()), "video/mp4", Math.toIntExact(video.getSize()), downloadToken,
                 AnalysisJob.Status.QUEUED, null, null, null, null);
-        jobs.save(job, content, hash(downloadToken));
+        try (var content = video.getInputStream()) {
+            jobs.save(job, content, hash(downloadToken));
+        }
         events.publishEvent(new AnalysisJobCreated(job));
         return jobs.findById(id).orElseThrow(() -> new IllegalStateException("Analysis job disappeared"));
     }
@@ -73,12 +72,18 @@ public class VideoAnalysisService {
         return jobs.findAll();
     }
 
-    public AnalysisJobRepository.VideoContent download(UUID id, String token) {
-        if (token == null || token.isBlank()) {
+    public AnalysisJob authorizeDownload(UUID id, String token) {
+        if (token == null || token.isBlank() || !jobs.hasValidDownloadToken(id, hash(token))) {
             throw new ApplicationException(FORBIDDEN, "A download token is required");
         }
-        return jobs.findContent(id, hash(token))
+        return jobs.findById(id)
                 .orElseThrow(() -> new ApplicationException(FORBIDDEN, "Invalid video download token"));
+    }
+
+    public void downloadTo(UUID id, String token, OutputStream output) throws IOException {
+        if (token == null || token.isBlank() || !jobs.streamContent(id, hash(token), output)) {
+            throw new IOException("Video unavailable or invalid download token");
+        }
     }
 
     public void updateStatus(UUID id, String token, StatusUpdate update) {
@@ -97,8 +102,32 @@ public class VideoAnalysisService {
         if (status == AnalysisJob.Status.QUEUED || status == AnalysisJob.Status.DISPATCHED) {
             throw new ApplicationException(INVALID_INPUT, "Invalid analysis status transition");
         }
-        jobs.markStatus(id, status, update.result(), cleanError(update.error()));
+        if (!jobs.markStatus(id, hash(token), status, update.result(), cleanError(update.error()))) {
+            throw new ApplicationException(CONFLICT, "Invalid analysis status transition");
+        }
     }
+
+    @Transactional
+    public void completeDelivery(UUID id, UUID cameraId, String result) {
+        if (result == null || !jobs.completeForCamera(id, cameraId, result)) {
+            throw new ApplicationException(FORBIDDEN, "Cannot complete analysis delivery for this camera or state");
+        }
+    }
+
+    @Transactional
+    public RecoveryToken recover(UUID id, UUID cameraId) {
+        String fresh = token();
+        if (jobs.rotateForRecovery(id, cameraId, hash(fresh))) return new RecoveryToken("READY", fresh);
+        var existing = jobs.findById(id)
+                .filter(job -> job.cameraId().equals(cameraId))
+                .orElseThrow(() -> new ApplicationException(FORBIDDEN, "Cannot recover analysis for this camera"));
+        if (existing.status() == AnalysisJob.Status.SUCCEEDED || existing.status() == AnalysisJob.Status.FAILED) {
+            return new RecoveryToken("TERMINAL", null);
+        }
+        throw new ApplicationException(CONFLICT, "Cannot recover analysis in its current state");
+    }
+
+    public record RecoveryToken(String status, String videoToken) {}
 
     private static String safeFileName(String fileName) {
         String value = fileName == null ? "video.mp4" : fileName.replace('\\', '/');

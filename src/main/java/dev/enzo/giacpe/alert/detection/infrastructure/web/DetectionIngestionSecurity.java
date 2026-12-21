@@ -23,7 +23,10 @@ class DetectionIngestionSecurity {
         return http
                 .securityMatcher(new OrRequestMatcher(
                         paths.matcher(HttpMethod.POST, DetectionIngestionController.PATH),
+                        paths.matcher(HttpMethod.POST, DetectionDeliveryCompletionController.PATH),
+                        paths.matcher(HttpMethod.POST, DetectionDeliveryCompletionController.RECOVERY_PATH),
                         paths.matcher(HttpMethod.PUT, EvidenceDeliveryController.PATH),
+                        paths.matcher(HttpMethod.PUT, UnassociatedEvidenceDeliveryController.PATH),
                         paths.matcher(HttpMethod.GET, DetectionTrackingController.END_REQUESTS_PATH),
                         paths.matcher(HttpMethod.POST, DetectionCommunicationController.HEARTBEAT_PATH),
                         paths.matcher(HttpMethod.POST, DetectionCommunicationController.FAILURE_PATH)))

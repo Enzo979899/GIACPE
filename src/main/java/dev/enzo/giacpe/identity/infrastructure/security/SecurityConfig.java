@@ -122,7 +122,9 @@ public class SecurityConfig {
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER", "FIELD_OFFICER")
                         .requestMatchers(HttpMethod.POST, "/api/video-analysis/jobs")
                         .hasRole("GLOBAL_ADMIN")
-                        .requestMatchers(HttpMethod.GET, "/api/video-analysis/jobs", "/api/video-analysis/jobs/*")
+                        .requestMatchers(HttpMethod.GET, "/api/video-analysis/jobs", "/api/video-analysis/jobs/*",
+                                "/api/video-analysis/jobs/*/unassociated-evidence",
+                                "/api/video-analysis/jobs/*/unassociated-evidence/*/content")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
                         .anyRequest().denyAll()
                 )

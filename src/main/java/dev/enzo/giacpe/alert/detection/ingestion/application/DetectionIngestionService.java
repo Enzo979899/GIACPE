@@ -18,6 +18,7 @@ import dev.enzo.giacpe.shared.application.ApplicationException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Optional;
 import java.util.UUID;
 
 import static dev.enzo.giacpe.alert.detection.ingestion.domain.model.DetectionEvent.Kind.*;
@@ -38,11 +39,12 @@ public class DetectionIngestionService implements DetectionIngestion {
     private final DetectionIngestionNotifier notifier;
     private final Clock clock;
     private final CaptureRecorder evidence;
+    private final boolean communicationMonitoringEnabled;
 
     public DetectionIngestionService(DetectionEventRepository events, DetectionCameraLookup cameras,
                                      AlertReviewRepository alerts, IngestionCommunication communication,
                                      DetectionIngestionNotifier notifier,
-                                     Clock clock, CaptureRecorder evidence) {
+                                     Clock clock, CaptureRecorder evidence, boolean communicationMonitoringEnabled) {
         this.events = events;
         this.cameras = cameras;
         this.alerts = alerts;
@@ -50,6 +52,7 @@ public class DetectionIngestionService implements DetectionIngestion {
         this.notifier = notifier;
         this.clock = clock;
         this.evidence = evidence;
+        this.communicationMonitoringEnabled = communicationMonitoringEnabled;
     }
 
     @Override
@@ -91,11 +94,13 @@ public class DetectionIngestionService implements DetectionIngestion {
         }
 
         Instant receivedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
-        var connection = communication.findConnection(event.cameraId());
+        var connection = communicationMonitoringEnabled ? communication.findConnection(event.cameraId())
+                : Optional.<IngestionCommunication.Connection>empty();
         if (connection.isPresent() && !connection.get().isLiveAt(receivedAt)) {
             throw new ApplicationException(CONFLICT, "Camera communication must be restored by heartbeat");
         }
-        var interruption = communication.findInterruption(event.situationId());
+        var interruption = communicationMonitoringEnabled ? communication.findInterruption(event.situationId())
+                : Optional.<Instant>empty();
         if (event.recovered()) {
             if (latest.isEmpty() || interruption.isEmpty()
                     || event.detectedAt().isBefore(latest.get().event().detectedAt())
@@ -111,7 +116,7 @@ public class DetectionIngestionService implements DetectionIngestion {
         Receipt receipt = latest.isEmpty() ? start(event, receivedAt, camera
                 .orElseThrow(() -> new ApplicationException(NOT_FOUND, "Camera not found")), capture)
                 : continueTracking(event, latest.get(), receivedAt, capture);
-        if (connection.isEmpty() && camera.filter(DetectionCameraLookup.Origin::active).isPresent()) {
+        if (communicationMonitoringEnabled && connection.isEmpty() && camera.filter(DetectionCameraLookup.Origin::active).isPresent()) {
             communication.startMonitoring(event.cameraId(), receivedAt);
         }
         return receipt;
