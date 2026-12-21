@@ -6,13 +6,15 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.stereotype.Repository;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
 
 import java.sql.SQLException;
 import java.util.Optional;
 import java.util.UUID;
 
-@Repository
+@Component
+@ConditionalOnProperty(prefix = "giacpe.object-storage", name = "enabled", havingValue = "false")
 class PostgresEvidenceMediaStore implements EvidenceMediaStore {
 
     private static final Logger LOG = LoggerFactory.getLogger(PostgresEvidenceMediaStore.class);

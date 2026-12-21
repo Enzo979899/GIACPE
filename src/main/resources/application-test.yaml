@@ -5,3 +5,7 @@ spring:
 
   flyway:
     enabled: true
+
+giacpe:
+  object-storage:
+    enabled: false
