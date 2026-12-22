@@ -18,7 +18,7 @@ class PostgresEvidenceRepository implements EvidenceRepository {
 
     private static final String SELECT = """
             SELECT e.id, d.event_id, d.situation_id, d.camera_id, d.detected_at,
-                   e.evidence_type, e.media_type, e.size_bytes, e.failure, e.suppressed_at
+                   e.evidence_type, e.media_type, e.size_bytes, e.failure, e.suppressed_at, e.storage_key
             FROM detection_evidence e
             JOIN detection_events d ON d.event_id = e.event_id
             """;
@@ -31,7 +31,7 @@ class PostgresEvidenceRepository implements EvidenceRepository {
                 row.getObject("detected_at", OffsetDateTime.class).toInstant(),
                 Type.valueOf(row.getString("evidence_type")), row.getString("media_type"),
                 row.getObject("size_bytes", Integer.class), failure == null ? null : Failure.valueOf(failure),
-                suppressed == null ? null : suppressed.toInstant());
+                suppressed == null ? null : suppressed.toInstant(), row.getString("storage_key"));
     };
 
     private final JdbcClient jdbc;
@@ -49,7 +49,7 @@ class PostgresEvidenceRepository implements EvidenceRepository {
                     media_id = NULL, storage_key = EXCLUDED.storage_key, media_type = EXCLUDED.media_type,
                     size_bytes = EXCLUDED.size_bytes, failure = EXCLUDED.failure
                 """).param("id", evidence.id()).param("eventId", evidence.eventId())
-                .param("type", evidence.type().name()).param("storageKey", evidence.available() ? "evidence/" + evidence.id() : null)
+                .param("type", evidence.type().name()).param("storageKey", evidence.storageKey())
                 .param("mediaType", evidence.mediaType()).param("size", evidence.sizeBytes())
                 .param("failure", evidence.failure() == null ? null : evidence.failure().name()).update();
     }

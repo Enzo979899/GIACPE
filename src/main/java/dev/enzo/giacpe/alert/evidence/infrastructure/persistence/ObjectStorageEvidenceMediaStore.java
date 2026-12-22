@@ -31,26 +31,29 @@ class ObjectStorageEvidenceMediaStore implements EvidenceMediaStore {
     }
 
     @Override
-    public boolean store(UUID evidenceId, UUID eventId, byte[] bytes) {
-        if (!storage.put(key(evidenceId), "application/octet-stream", bytes)) {
-            return false;
+    public Optional<String> store(UUID evidenceId, UUID eventId, byte[] bytes) {
+        String key = PREFIX + evidenceId + "/" + UUID.randomUUID();
+        if (!storage.put(key, "application/octet-stream", bytes)) {
+            return Optional.empty();
         }
-        registerRollbackCleanup(evidenceId);
-        return true;
+        registerRollbackCleanup(key);
+        return Optional.of(key);
     }
 
     @Override
-    public Optional<byte[]> read(UUID evidenceId) {
-        return storage.get(key(evidenceId)).or(() -> legacyRead(evidenceId));
+    public Optional<byte[]> read(UUID evidenceId, String storageKey) {
+        return Optional.ofNullable(storageKey).flatMap(storage::get).or(() -> legacyRead(evidenceId));
     }
 
     @Override
     @Transactional
-    public void delete(UUID evidenceId) {
-        jdbc.sql("""
-                INSERT INTO evidence_object_deletions (object_key) VALUES (:key)
-                ON CONFLICT (object_key) DO NOTHING
-                """).param("key", key(evidenceId)).update();
+    public void delete(UUID evidenceId, String storageKey) {
+        if (storageKey != null) {
+            jdbc.sql("""
+                    INSERT INTO evidence_object_deletions (object_key) VALUES (:key)
+                    ON CONFLICT (object_key) DO NOTHING
+                    """).param("key", storageKey).update();
+        }
         jdbc.sql("DELETE FROM evidence_media.assets WHERE id = :id").param("id", evidenceId).update();
     }
 
@@ -59,23 +62,19 @@ class ObjectStorageEvidenceMediaStore implements EvidenceMediaStore {
                 .param("id", evidenceId).query((row, number) -> row.getBytes("content")).optional();
     }
 
-    private void registerRollbackCleanup(UUID evidenceId) {
+    private void registerRollbackCleanup(String key) {
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
             return;
         }
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCompletion(int status) {
-                if (status == STATUS_ROLLED_BACK && !storage.delete(key(evidenceId))) {
+                if (status == STATUS_ROLLED_BACK && !storage.delete(key)) {
                     // The transaction has already rolled back; leave the failure visible for reconciliation.
-                    LOG.warn("Unable to remove evidence object {} after transaction rollback", key(evidenceId));
+                    LOG.warn("Unable to remove evidence object {} after transaction rollback", key);
                 }
             }
         });
-    }
-
-    private static String key(UUID evidenceId) {
-        return PREFIX + evidenceId;
     }
 
 }

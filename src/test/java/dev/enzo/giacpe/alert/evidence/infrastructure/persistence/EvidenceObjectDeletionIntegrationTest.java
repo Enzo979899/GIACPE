@@ -32,7 +32,7 @@ class EvidenceObjectDeletionIntegrationTest {
     void rollbackCancelsDeletion() {
         UUID id = UUID.randomUUID();
         new TransactionTemplate(transactions).executeWithoutResult(status -> {
-            media.delete(id);
+            media.delete(id, "evidence/" + id);
             status.setRollbackOnly();
         });
         worker.processPending();
@@ -43,8 +43,8 @@ class EvidenceObjectDeletionIntegrationTest {
     @Test
     void committedDeletionSurvivesFailureAndIsRetried() {
         UUID id = UUID.randomUUID();
-        String key = "evidence/" + id;
-        media.delete(id);
+        String key = "evidence/" + id + "/" + UUID.randomUUID();
+        media.delete(id, key);
         assertEquals(1, pending(key));
         verifyNoInteractions(storage);
 
