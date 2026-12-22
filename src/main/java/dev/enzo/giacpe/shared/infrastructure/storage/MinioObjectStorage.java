@@ -16,7 +16,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Objects;
 
-@Component
+@Component("videoAnalysisMinioObjectStorage")
 @ConditionalOnProperty(name = "giacpe.storage.mode", havingValue = "minio")
 class MinioObjectStorage implements ObjectStorage {
     private final MinioClient client;
