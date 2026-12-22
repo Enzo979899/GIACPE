@@ -22,7 +22,7 @@ class MinioUnassociatedEvidenceRepository implements UnassociatedEvidenceReposit
     MinioUnassociatedEvidenceRepository(JdbcClient jdbc, ObjectStorage storage) { this.jdbc = jdbc; this.storage = storage; }
 
     @Override public boolean insert(Entry entry) {
-        String key = "unassociated-evidence/" + entry.jobId() + "/" + entry.id();
+        String key = "unassociated-evidence/" + entry.jobId() + "/" + entry.id() + "/" + UUID.randomUUID();
         if (jdbc.sql("SELECT EXISTS (SELECT 1 FROM evidence_media.unassociated_video_evidence WHERE id=:id)")
                 .param("id", entry.id()).query(Boolean.class).single()) return false;
         try {
@@ -57,8 +57,19 @@ class MinioUnassociatedEvidenceRepository implements UnassociatedEvidenceReposit
         return found.isPresent() && entry.cameraId().equals(found.get().cameraId())
                 && entry.type().equals(found.get().type()) && entry.mediaType().equals(found.get().mediaType())
                 && java.util.Objects.equals(entry.source(), found.get().source())
-                && java.util.Objects.equals(entry.observation(), found.get().observation())
+                && observationMatches(entry)
                 && Arrays.equals(entry.content(), found.get().content());
+    }
+
+    private boolean observationMatches(Entry entry) {
+        return jdbc.sql("""
+                SELECT EXISTS (
+                    SELECT 1 FROM evidence_media.unassociated_video_evidence
+                    WHERE id = :id AND job_id = :job
+                      AND observation IS NOT DISTINCT FROM CAST(:observation AS jsonb)
+                )
+                """).param("id", entry.id()).param("job", entry.jobId())
+                .param("observation", entry.observation()).query(Boolean.class).single();
     }
 
     @Override public List<Metadata> list(UUID jobId) {
