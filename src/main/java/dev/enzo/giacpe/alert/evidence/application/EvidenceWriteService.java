@@ -7,6 +7,7 @@ import dev.enzo.giacpe.alert.evidence.application.port.EvidenceEventAccess;
 import dev.enzo.giacpe.alert.evidence.application.port.EvidenceEventAccess.Kind;
 import dev.enzo.giacpe.alert.evidence.application.port.EvidenceMediaStore;
 import dev.enzo.giacpe.alert.evidence.application.port.EvidenceRepository;
+import dev.enzo.giacpe.alert.incident.application.port.AuthorizedIncidentAlertLookup;
 import dev.enzo.giacpe.alert.evidence.domain.model.DetectionEvidence;
 import dev.enzo.giacpe.alert.evidence.domain.model.DetectionEvidence.Failure;
 import dev.enzo.giacpe.alert.evidence.domain.model.DetectionEvidence.Type;
@@ -28,30 +29,37 @@ public class EvidenceWriteService implements CaptureRecorder {
     private final EvidenceEventAccess events;
     private final AlertReviewRepository alerts;
     private final ActiveCentralOperatorLookup operators;
+    private final AuthorizedIncidentAlertLookup incidents;
 
     public EvidenceWriteService(EvidenceRepository evidence, EvidenceMediaStore media,
                                 EvidenceEventAccess events, AlertReviewRepository alerts,
-                                ActiveCentralOperatorLookup operators) {
+                                ActiveCentralOperatorLookup operators,
+                                AuthorizedIncidentAlertLookup incidents) {
         this.evidence = evidence;
         this.media = media;
         this.events = events;
         this.alerts = alerts;
         this.operators = operators;
+        this.incidents = incidents;
     }
 
     @Override
     public boolean record(EvidenceOrigin origin, Type type, Capture capture) {
         UUID id = UUID.randomUUID();
+        if (capture instanceof Capture.Image image) {
+            var key = media.store(id, origin.eventId(), image.bytes());
+            if (key.isPresent()) {
+                save(origin, id, type, image.mediaType(), image.bytes().length, null, key.get());
+                return true;
+            }
+        }
         Failure failure = switch (capture) {
             case null -> Failure.NOT_PROVIDED;
             case Capture.Failed failed -> failed.reason();
-            case Capture.Image image -> media.store(id, origin.eventId(), image.bytes())
-                    ? null : Failure.STORAGE_FAILED;
+            case Capture.Image ignored -> Failure.STORAGE_FAILED;
         };
-        var image = failure == null ? (Capture.Image) capture : null;
-        save(origin, id, type, image == null ? null : image.mediaType(),
-                image == null ? null : image.bytes().length, failure);
-        return failure == null;
+        save(origin, id, type, null, null, failure, null);
+        return false;
     }
 
     @Transactional
@@ -79,7 +87,7 @@ public class EvidenceWriteService implements CaptureRecorder {
             }
             if (entry.available()) {
                 if (mediaType.equals(entry.mediaType())
-                        && media.read(entry.id()).filter(stored -> Arrays.equals(stored, bytes)).isPresent()) {
+                        && media.read(entry.id(), entry.storageKey()).filter(stored -> Arrays.equals(stored, bytes)).isPresent()) {
                     return new Delivery(entry.id(), true);
                 }
                 throw new ApplicationException(CONFLICT, "Different evidence already exists for this event and type");
@@ -87,10 +95,9 @@ public class EvidenceWriteService implements CaptureRecorder {
         }
 
         UUID id = previous.map(DetectionEvidence::id).orElseGet(UUID::randomUUID);
-        if (!media.store(id, eventId, bytes)) {
-            throw new IllegalStateException("Unable to store delivered evidence");
-        }
-        save(event.origin(), id, type, mediaType, bytes.length, null);
+        String key = media.store(id, eventId, bytes)
+                .orElseThrow(() -> new IllegalStateException("Unable to store delivered evidence"));
+        save(event.origin(), id, type, mediaType, bytes.length, null, key);
         events.markEvidenceAvailable(event.alertId());
         return new Delivery(id, false);
     }
@@ -114,12 +121,20 @@ public class EvidenceWriteService implements CaptureRecorder {
             throw new ApplicationException(CONFLICT, "Evidence has no media to suppress");
         }
         evidence.suppress(alertId, entry, actorId, justification);
-        media.delete(entry.id());
+        media.delete(entry.id(), entry.storageKey());
     }
 
-    private void save(EvidenceOrigin origin, UUID id, Type type, String mediaType, Integer size, Failure failure) {
+    @PreAuthorize("hasRole('GLOBAL_ADMIN')")
+    @Transactional
+    public void deleteForIncident(UUID incidentId, UUID evidenceId) {
+        suppress(incidents.alertIdForIncident(incidentId), evidenceId,
+                "Evidence deleted by global administrator");
+    }
+
+    private void save(EvidenceOrigin origin, UUID id, Type type, String mediaType, Integer size, Failure failure,
+                      String storageKey) {
         evidence.save(new DetectionEvidence(id, origin.eventId(), origin.situationId(), origin.cameraId(),
-                origin.detectedAt(), type, mediaType, size, failure, null));
+                origin.detectedAt(), type, mediaType, size, failure, null, storageKey));
     }
 
     private void lockAlert(UUID id) {

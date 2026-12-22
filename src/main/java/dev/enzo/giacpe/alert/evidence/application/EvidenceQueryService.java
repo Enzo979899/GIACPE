@@ -53,7 +53,8 @@ public class EvidenceQueryService {
         var entry = evidence.findByAlertAndId(alertId, evidenceId)
                 .filter(DetectionEvidence::available)
                 .orElseThrow(EvidenceQueryService::notFound);
-        return new Content(entry.mediaType(), media.read(entry.id()).orElseThrow(EvidenceQueryService::notFound));
+        return new Content(entry.mediaType(), media.read(entry.id(), entry.storageKey())
+                .orElseThrow(EvidenceQueryService::notFound));
     }
 
     private static ApplicationException notFound() {

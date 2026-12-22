@@ -10,4 +10,8 @@ public interface IncidentReportRepository {
     Optional<IncidentReport> find(UUID incidentId);
 
     IncidentReport complete(UUID incidentId, UUID authorId, String content);
+
+    void deleteHuman(UUID incidentId, UUID actorId);
+
+    void deleteAutomatic(UUID incidentId, UUID actorId);
 }

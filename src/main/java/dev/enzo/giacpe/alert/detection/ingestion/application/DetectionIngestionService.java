@@ -71,7 +71,7 @@ public class DetectionIngestionService implements DetectionIngestion {
         var previous = events.findByEventId(event.eventId());
         if (previous.isPresent()) {
             AcceptedEvent accepted = previous.get();
-            if (!accepted.event().equals(event)) {
+            if (!accepted.matches(event)) {
                 throw new ApplicationException(CONFLICT, "The event ID already belongs to a different event");
             }
             return new Receipt(accepted, true);
@@ -131,7 +131,8 @@ public class DetectionIngestionService implements DetectionIngestion {
         var priority = DetectionPriority.forType(event.detectionType());
         Alert alert = new Alert(UUID.randomUUID(), event.cameraId(), event.detectedAt(),
                 event.detectionType(), priority, Alert.Status.PENDING, false, event.aiReport());
-        AcceptedEvent accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority, null);
+        AcceptedEvent accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority, null,
+                DetectionEvent.aiReportFingerprint(event.aiReport()));
         events.insertStart(accepted, alert, new Alert.HistoryEntry(receivedAt, "Detection tracking started"));
         if (evidence.record(evidenceOrigin(event), INITIAL_CAPTURE, capture)) {
             events.markEvidenceAvailable(alert.id());
@@ -148,7 +149,7 @@ public class DetectionIngestionService implements DetectionIngestion {
         }
 
         if (event.kind() == FIN_SEGUIMIENTO) {
-            var accepted = new AcceptedEvent(event, latest.alertId(), receivedAt, null, null);
+            var accepted = new AcceptedEvent(event, latest.alertId(), receivedAt, null, null, null);
             String description = event.recovered() ? "Recovered tracking end: " : "Detection tracking ended: ";
             events.append(accepted, new Alert.HistoryEntry(receivedAt, description + event.endReason()));
             return new Receipt(accepted, false);
@@ -168,7 +169,7 @@ public class DetectionIngestionService implements DetectionIngestion {
             notifier.priorityIncreased(alert, incident, increase, historical, receivedAt);
         }
 
-        var accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority, previousMaxPriority);
+        var accepted = new AcceptedEvent(event, alert.id(), receivedAt, priority, previousMaxPriority, null);
         events.append(accepted, new Alert.HistoryEntry(receivedAt, description));
         if (capture != null && evidence.record(evidenceOrigin(event), UPDATE_CAPTURE, capture)) {
             events.markEvidenceAvailable(alert.id());

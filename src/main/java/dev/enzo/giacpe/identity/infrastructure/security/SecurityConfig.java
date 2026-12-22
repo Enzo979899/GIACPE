@@ -114,6 +114,8 @@ public class SecurityConfig {
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
                         .requestMatchers(HttpMethod.DELETE, "/api/incidents/*/assignment")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
+                        .requestMatchers(HttpMethod.DELETE, "/api/incidents/*/report/*", "/api/incidents/*/evidence/*")
+                        .hasRole("GLOBAL_ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/incidents/*/resolution-requests")
                         .hasAnyRole("GLOBAL_ADMIN", "FIELD_OFFICER")
                         .requestMatchers(HttpMethod.GET, "/api/incidents", "/api/incidents/*",
