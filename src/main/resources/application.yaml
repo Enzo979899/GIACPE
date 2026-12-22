@@ -45,3 +45,9 @@ giacpe:
     base-url: ${GIACPE_AI_BASE_URL:http://localhost:8090}
   video-analysis:
     download-base-url: ${GIACPE_VIDEO_DOWNLOAD_BASE_URL:http://host.docker.internal:8080}
+  object-storage:
+    enabled: ${GIACPE_OBJECT_STORAGE_ENABLED:true}
+    endpoint: ${GIACPE_OBJECT_STORAGE_ENDPOINT:http://localhost:9000}
+    access-key: ${GIACPE_OBJECT_STORAGE_ACCESS_KEY:minioadmin}
+    secret-key: ${GIACPE_OBJECT_STORAGE_SECRET_KEY:minioadmin}
+    bucket: ${GIACPE_OBJECT_STORAGE_BUCKET:giacpe-evidence}

@@ -48,4 +48,31 @@ public class PostgresIncidentReportRepository implements IncidentReportRepositor
                 """).param("incidentId", incidentId).param("authorId", authorId).param("content", content)
                 .query(REPORT).single();
     }
+
+    @Override
+    public void deleteHuman(UUID incidentId, UUID actorId) {
+        jdbc.sql("DELETE FROM incident_reports WHERE incident_id = :incidentId")
+                .param("incidentId", incidentId).update();
+        audit(incidentId, actorId, "INCIDENT_HUMAN_REPORT_DELETED");
+    }
+
+    @Override
+    public void deleteAutomatic(UUID incidentId, UUID actorId) {
+        jdbc.sql("""
+                UPDATE alerts SET ai_report = NULL
+                WHERE id = (SELECT alert_id FROM incidents WHERE id = :incidentId)
+                """).param("incidentId", incidentId).update();
+        jdbc.sql("""
+                UPDATE detection_events SET ai_report = NULL
+                WHERE alert_id = (SELECT alert_id FROM incidents WHERE id = :incidentId)
+                """).param("incidentId", incidentId).update();
+        audit(incidentId, actorId, "INCIDENT_AI_REPORT_DELETED");
+    }
+
+    private void audit(UUID incidentId, UUID actorId, String eventType) {
+        jdbc.sql("""
+                INSERT INTO audit_events (event_type, actor_user_id, subject_incident_id, occurred_at, details)
+                VALUES (:eventType, :actorId, :incidentId, clock_timestamp(), '{}'::jsonb)
+                """).param("eventType", eventType).param("actorId", actorId).param("incidentId", incidentId).update();
+    }
 }

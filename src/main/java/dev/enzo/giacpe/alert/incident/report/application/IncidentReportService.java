@@ -62,12 +62,40 @@ public class IncidentReportService {
         return new Document(id, incident.alertId(), incidents.detail(id).aiReport(), reports.complete(id, author, content.strip()));
     }
 
+    @PreAuthorize("hasRole('GLOBAL_ADMIN')")
+    @Transactional
+    public Document deleteHuman(UUID id) {
+        UUID actor = operators.currentId()
+                .orElseThrow(() -> new ApplicationException(FORBIDDEN, "Active global administrator required"));
+        requireIncident(id);
+        reports.deleteHuman(id, actor);
+        return detail(id);
+    }
+
+    @PreAuthorize("hasRole('GLOBAL_ADMIN')")
+    @Transactional
+    public Document deleteAutomatic(UUID id) {
+        UUID actor = operators.currentId()
+                .orElseThrow(() -> new ApplicationException(FORBIDDEN, "Active global administrator required"));
+        requireIncident(id);
+        reports.deleteAutomatic(id, actor);
+        return document(id);
+    }
+
     private static void requireResolved(Incident incident) {
         if (incident.status() != Incident.Status.RESOLVED) {
             throw new ApplicationException(CONFLICT, "The incident must be resolved");
         }
     }
 
+    private void requireIncident(UUID id) {
+        incidents.detail(id);
+    }
+
+    private Document document(UUID id) {
+        var view = incidents.detail(id);
+        return new Document(id, view.incident().alertId(), view.aiReport(), reports.find(id).orElse(null));
+    }
     public record Document(UUID incidentId, UUID alertId, String aiReport, IncidentReport report) {
 
         public IncidentReport.Status status() {

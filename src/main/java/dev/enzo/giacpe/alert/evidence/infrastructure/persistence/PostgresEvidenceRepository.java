@@ -18,7 +18,7 @@ class PostgresEvidenceRepository implements EvidenceRepository {
 
     private static final String SELECT = """
             SELECT e.id, d.event_id, d.situation_id, d.camera_id, d.detected_at,
-                   e.evidence_type, e.media_type, e.size_bytes, e.failure, e.suppressed_at
+                   e.evidence_type, e.media_type, e.size_bytes, e.failure, e.suppressed_at, e.storage_key
             FROM detection_evidence e
             JOIN detection_events d ON d.event_id = e.event_id
             """;
@@ -31,7 +31,7 @@ class PostgresEvidenceRepository implements EvidenceRepository {
                 row.getObject("detected_at", OffsetDateTime.class).toInstant(),
                 Type.valueOf(row.getString("evidence_type")), row.getString("media_type"),
                 row.getObject("size_bytes", Integer.class), failure == null ? null : Failure.valueOf(failure),
-                suppressed == null ? null : suppressed.toInstant());
+                suppressed == null ? null : suppressed.toInstant(), row.getString("storage_key"));
     };
 
     private final JdbcClient jdbc;
@@ -43,13 +43,13 @@ class PostgresEvidenceRepository implements EvidenceRepository {
     @Override
     public void save(DetectionEvidence evidence) {
         jdbc.sql("""
-                INSERT INTO detection_evidence (id, event_id, evidence_type, media_id, media_type, size_bytes, failure)
-                VALUES (:id, :eventId, :type, :mediaId, :mediaType, :size, :failure)
+                INSERT INTO detection_evidence (id, event_id, evidence_type, media_id, storage_key, media_type, size_bytes, failure)
+                VALUES (:id, :eventId, :type, NULL, :storageKey, :mediaType, :size, :failure)
                 ON CONFLICT (event_id, evidence_type) DO UPDATE SET
-                    media_id = EXCLUDED.media_id, media_type = EXCLUDED.media_type,
+                    media_id = NULL, storage_key = EXCLUDED.storage_key, media_type = EXCLUDED.media_type,
                     size_bytes = EXCLUDED.size_bytes, failure = EXCLUDED.failure
                 """).param("id", evidence.id()).param("eventId", evidence.eventId())
-                .param("type", evidence.type().name()).param("mediaId", evidence.available() ? evidence.id() : null)
+                .param("type", evidence.type().name()).param("storageKey", evidence.storageKey())
                 .param("mediaType", evidence.mediaType()).param("size", evidence.sizeBytes())
                 .param("failure", evidence.failure() == null ? null : evidence.failure().name()).update();
     }
@@ -76,7 +76,7 @@ class PostgresEvidenceRepository implements EvidenceRepository {
     public void suppress(UUID alertId, DetectionEvidence entry, UUID actorId, String reason) {
         jdbc.sql("""
                 WITH suppressed AS (
-                    UPDATE detection_evidence SET media_id = NULL, suppressed_at = clock_timestamp()
+                    UPDATE detection_evidence SET media_id = NULL, storage_key = NULL, suppressed_at = clock_timestamp()
                     WHERE id = :id
                     RETURNING id, event_id, evidence_type, suppressed_at
                 )
@@ -91,7 +91,7 @@ class PostgresEvidenceRepository implements EvidenceRepository {
                 UPDATE alerts SET evidence_available = EXISTS (
                     SELECT 1 FROM detection_evidence e
                     JOIN detection_events d ON d.event_id = e.event_id
-                    WHERE d.alert_id = :alert AND e.media_id IS NOT NULL
+                    WHERE d.alert_id = :alert AND (e.media_id IS NOT NULL OR e.storage_key IS NOT NULL)
                 ) WHERE id = :alert
                 """).param("alert", alertId).update();
     }

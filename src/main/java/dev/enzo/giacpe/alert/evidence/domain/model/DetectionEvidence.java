@@ -4,7 +4,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 public record DetectionEvidence(UUID id, UUID eventId, UUID situationId, UUID cameraId, Instant capturedAt,
-                                Type type, String mediaType, Integer sizeBytes, Failure failure, Instant suppressedAt) {
+                                Type type, String mediaType, Integer sizeBytes, Failure failure, Instant suppressedAt,
+                                String storageKey) {
 
     public boolean available() {
         return failure == null && suppressedAt == null;
