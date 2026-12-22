@@ -3,12 +3,14 @@ package dev.enzo.giacpe.videoanalysis.infrastructure.persistence;
 import dev.enzo.giacpe.videoanalysis.application.port.UnassociatedEvidenceRepository;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 @Repository
+@ConditionalOnProperty(name = "giacpe.storage.mode", havingValue = "postgres", matchIfMissing = true)
 class PostgresUnassociatedEvidenceRepository implements UnassociatedEvidenceRepository {
     private final JdbcClient jdbc;
     PostgresUnassociatedEvidenceRepository(JdbcClient jdbc) { this.jdbc = jdbc; }

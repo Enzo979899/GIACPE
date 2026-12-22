@@ -1,0 +1,107 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - giacpe_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [private]
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    volumes:
+      - giacpe_minio_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9000/minio/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [private]
+  giacpe-backend:
+    image: giacpe-backend:local
+    restart: unless-stopped
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      GIACPE_STORAGE_MODE: minio
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET: ${MINIO_BUCKET:-giacpe-media}
+      MINIO_AUTO_CREATE_BUCKET: "true"
+      GIACPE_OBJECT_STORAGE_ENABLED: "true"
+      GIACPE_OBJECT_STORAGE_ENDPOINT: http://minio:9000
+      GIACPE_OBJECT_STORAGE_ACCESS_KEY: ${MINIO_ROOT_USER}
+      GIACPE_OBJECT_STORAGE_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      GIACPE_OBJECT_STORAGE_BUCKET: ${MINIO_BUCKET:-giacpe-media}
+      GIACPE_AI_BASE_URL: http://giacpe-ai:8090
+      GIACPE_VIDEO_DOWNLOAD_BASE_URL: http://giacpe-backend:8080
+    expose: ["8080"]
+    depends_on:
+      db: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    networks: [frontend, private]
+  giacpe-frontend:
+    image: giacpe-frontend:local
+    restart: unless-stopped
+    environment:
+      GIACPE_BACKEND_URL: http://giacpe-backend:8080
+    expose: ["8080"]
+    depends_on: [giacpe-backend]
+    networks: [frontend]
+  giacpe-ai:
+    image: giacpe-ai-python:latest
+    restart: unless-stopped
+    gpus: all
+    environment:
+      GIACPE_BASE: /app
+      ROBOFLOW_INFERENCE_URL: http://roboflow:9001/infer/object_detection
+      ROBOFLOW_MODEL_ID: weapons-detection-t9v67/1
+      ROBOFLOW_CONFIDENCE: "0.50"
+      SPRING_BASE_URL: http://giacpe-backend:8080
+      SPRING_CAMERA_TOKEN: ${SPRING_CAMERA_TOKEN:-}
+      SPRING_CAMERA_TOKENS_JSON: ${SPRING_CAMERA_TOKENS_JSON:-}
+      GIACPE_PENDING_DB: /app/state/pending.sqlite3
+      SPRING_VERIFY_TLS: ${SPRING_VERIFY_TLS:-true}
+      NVIDIA_VISIBLE_DEVICES: all
+    volumes:
+      - giacpe_ia_models:/app/models:ro
+      - giacpe_ia_pending:/app/state
+    depends_on: [giacpe-backend, roboflow]
+    networks: [private]
+    command: ["python", "-m", "giacpe_ai.http"]
+  roboflow:
+    image: roboflow/roboflow-inference-server-gpu:latest
+    restart: unless-stopped
+    gpus: all
+    environment:
+      OFFLINE_MODE: "true"
+      NVIDIA_VISIBLE_DEVICES: all
+    volumes:
+      - giacpe_ia_roboflow_cache:/tmp/cache
+    networks: [private]
+volumes:
+  giacpe_postgres_data:
+  giacpe_minio_data:
+  giacpe_ia_pending:
+  giacpe_ia_models: { external: true, name: giacpe_ia_models }
+  giacpe_ia_roboflow_cache: { external: true, name: giacpe_ia_roboflow_cache }
+networks:
+  frontend:
+  private:
+    internal: true

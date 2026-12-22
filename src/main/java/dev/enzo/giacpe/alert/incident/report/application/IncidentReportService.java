@@ -96,7 +96,6 @@ public class IncidentReportService {
         var view = incidents.detail(id);
         return new Document(id, view.incident().alertId(), view.aiReport(), reports.find(id).orElse(null));
     }
-
     public record Document(UUID incidentId, UUID alertId, String aiReport, IncidentReport report) {
 
         public IncidentReport.Status status() {
