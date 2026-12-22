@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -44,10 +45,12 @@ class ObjectStorageEvidenceMediaStore implements EvidenceMediaStore {
     }
 
     @Override
+    @Transactional
     public void delete(UUID evidenceId) {
-        if (!storage.delete(key(evidenceId))) {
-            throw new IllegalStateException("Unable to delete evidence object");
-        }
+        jdbc.sql("""
+                INSERT INTO evidence_object_deletions (object_key) VALUES (:key)
+                ON CONFLICT (object_key) DO NOTHING
+                """).param("key", key(evidenceId)).update();
         jdbc.sql("DELETE FROM evidence_media.assets WHERE id = :id").param("id", evidenceId).update();
     }
 
