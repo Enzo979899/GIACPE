@@ -7,12 +7,14 @@ import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 import java.sql.SQLException;
 import java.util.Optional;
 import java.util.UUID;
 
 @Repository
+@ConditionalOnProperty(name = "giacpe.storage.mode", havingValue = "postgres", matchIfMissing = true)
 class PostgresEvidenceMediaStore implements EvidenceMediaStore {
 
     private static final Logger LOG = LoggerFactory.getLogger(PostgresEvidenceMediaStore.class);
