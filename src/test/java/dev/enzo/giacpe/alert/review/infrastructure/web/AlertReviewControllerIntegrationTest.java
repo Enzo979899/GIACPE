@@ -1230,6 +1230,27 @@ class AlertReviewControllerIntegrationTest {
     }
 
     @Test
+    void globalAdminCanDeleteAutomaticReportBeforeIncidentIsResolved() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        UUID alert = pending(true);
+        jdbc.sql("UPDATE alerts SET ai_report = 'Automatic report' WHERE id = :id").param("id", alert).update();
+        UUID incident = confirm(alert, admin);
+
+        mvc.perform(delete("/api/incidents/{id}/report/automatic", incident).session(admin).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.incidentId").value(incident.toString()))
+                .andExpect(jsonPath("$.aiReport").doesNotExist());
+
+        assertEquals(0, jdbc.sql("""
+                SELECT count(*) FROM alerts WHERE id = :alert AND ai_report IS NOT NULL
+                """).param("alert", alert).query(Integer.class).single());
+        assertEquals(1, jdbc.sql("""
+                SELECT count(*) FROM audit_events
+                WHERE subject_incident_id = :incident AND event_type = 'INCIDENT_AI_REPORT_DELETED'
+                """).param("incident", incident).query(Integer.class).single());
+    }
+
+    @Test
     void approvalResolvesPendingRequestAndRecordsActorDateAndPendingReport() throws Exception {
         MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
         MockHttpSession manager = login(UserRole.MANAGER);
