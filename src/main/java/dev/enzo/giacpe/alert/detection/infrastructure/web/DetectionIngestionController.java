@@ -42,8 +42,16 @@ class DetectionIngestionController {
 
     @PostMapping(path = PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<ReceiptResponse> ingest(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false)
-                                           String authorization, @RequestBody EventRequest request) {
-        var cameraId = credentials.authenticate(authorization);
+                                           String authorization,
+                                           @RequestHeader(value = "X-GIACPE-Analysis-Job", required = false)
+                                           String analysisJob,
+                                           @RequestBody EventRequest request) {
+        UUID jobId = request.jobId();
+        if (jobId == null && analysisJob != null && !analysisJob.isBlank()) {
+            try { jobId = UUID.fromString(analysisJob); }
+            catch (IllegalArgumentException ignored) { }
+        }
+        var cameraId = credentials.authenticateForJob(authorization, jobId);
         if (cameraId.isEmpty()) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .header(HttpHeaders.WWW_AUTHENTICATE, "Bearer").build();
@@ -74,7 +82,7 @@ class DetectionIngestionController {
         return capture != null && !capture.isNull();
     }
 
-    record EventRequest(UUID eventId, UUID situationId, String kind, JsonNode sequence,
+    record EventRequest(UUID jobId, UUID eventId, UUID situationId, String kind, JsonNode sequence,
                         UUID cameraId, JsonNode detectionType, String priority, JsonNode detectedAt,
                         JsonNode endReason, JsonNode recovered, JsonNode aiReport,
                         JsonNode initialCapture, JsonNode updateCapture) {

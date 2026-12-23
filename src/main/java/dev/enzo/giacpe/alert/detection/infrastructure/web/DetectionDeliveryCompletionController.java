@@ -29,7 +29,7 @@ class DetectionDeliveryCompletionController {
     ResponseEntity<Void> complete(@PathVariable UUID jobId,
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestBody JsonNode result) {
-        var cameraId = credentials.authenticate(authorization);
+        var cameraId = credentials.authenticateForJob(authorization, jobId);
         if (cameraId.isEmpty()) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         if (result == null || !result.isObject()) return ResponseEntity.badRequest().build();
         jobs.completeDelivery(jobId, cameraId.get(), result.toString());
@@ -39,7 +39,7 @@ class DetectionDeliveryCompletionController {
     @PostMapping(RECOVERY_PATH)
     ResponseEntity<VideoAnalysisService.RecoveryToken> recover(@PathVariable UUID jobId,
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
-        var cameraId = credentials.authenticate(authorization);
+        var cameraId = credentials.authenticateForJob(authorization, jobId);
         if (cameraId.isEmpty()) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .body(jobs.recover(jobId, cameraId.get()));

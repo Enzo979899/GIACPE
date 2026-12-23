@@ -39,6 +39,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -135,6 +137,36 @@ class CameraControllerIntegrationTest {
                                 """.formatted(user.getEmail(), PASSWORD)))
                 .andExpect(status().isOk())
                 .andReturn().getRequest().getSession(false);
+    }
+
+    @Test
+    void returnsUsableIngestionTokenOnlyWhenCreatingCamera() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        var response = mockMvc.perform(cameraRequest(post(CAMERAS), "token-camera", "ACTIVE")
+                        .session(admin).with(csrf()))
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andReturn().getResponse();
+        var body = new tools.jackson.databind.json.JsonMapper().readTree(response.getContentAsString());
+        UUID id = UUID.fromString(body.get("id").asText());
+        cameraIds.add(id);
+        String token = body.path("ingestionToken").asText();
+        assertTrue(token.matches("[A-Za-z0-9_-]{43}"));
+        String expectedHash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(token.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+        assertEquals(expectedHash, jdbc.sql("SELECT ingestion_token_hash FROM cameras WHERE id = :id")
+                .param("id", id).query(String.class).single());
+
+        mockMvc.perform(get("/api/detection-tracking/end-requests")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        mockMvc.perform(get(CAMERAS + "/{id}", id).session(admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.ingestionToken").doesNotHaveJsonPath());
+        mockMvc.perform(get(CAMERAS).session(admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[*].ingestionToken").isEmpty());
+        mockMvc.perform(cameraRequest(put(CAMERAS + "/{id}", id), "token-camera-updated", "ACTIVE")
+                        .session(admin).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.ingestionToken").doesNotHaveJsonPath());
     }
 
     @Test

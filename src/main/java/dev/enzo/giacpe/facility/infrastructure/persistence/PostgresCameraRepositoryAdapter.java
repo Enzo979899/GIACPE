@@ -16,11 +16,11 @@ import java.util.UUID;
 @Repository
 public class PostgresCameraRepositoryAdapter implements CameraRepository {
 
-    private static final String SELECT_CAMERA = "SELECT id, technical_reference, status, video_reference FROM cameras WHERE NOT archived";
+    private static final String SELECT_CAMERA = "SELECT id, technical_reference, status, video_reference, ingestion_token_hash FROM cameras WHERE NOT archived";
     private static final RowMapper<Camera> CAMERA_MAPPER = (row, index) -> new Camera(
             row.getObject("id", UUID.class), row.getString("technical_reference"),
             CameraStatus.valueOf(row.getString("status")),
-            row.getString("video_reference"));
+            row.getString("video_reference"), row.getString("ingestion_token_hash"));
 
     private final JdbcClient jdbc;
 
@@ -49,8 +49,8 @@ public class PostgresCameraRepositoryAdapter implements CameraRepository {
     @Override
     public void insert(Camera camera) {
         save("""
-                INSERT INTO cameras (id, technical_reference, status, video_reference)
-                VALUES (:id, :technicalReference, :status, :videoReference)
+                INSERT INTO cameras (id, technical_reference, status, video_reference, ingestion_token_hash)
+                VALUES (:id, :technicalReference, :status, :videoReference, :ingestionTokenHash)
                 """, camera);
     }
 
@@ -58,7 +58,7 @@ public class PostgresCameraRepositoryAdapter implements CameraRepository {
     public void update(Camera camera) {
         save("""
                 UPDATE cameras SET technical_reference = :technicalReference, status = :status,
-                    video_reference = :videoReference
+                    video_reference = :videoReference, ingestion_token_hash = :ingestionTokenHash
                 WHERE id = :id
                 """, camera);
     }
@@ -91,6 +91,7 @@ public class PostgresCameraRepositoryAdapter implements CameraRepository {
                     .param("technicalReference", camera.technicalReference())
                     .param("status", camera.status().name())
                     .param("videoReference", camera.videoReference(), Types.VARCHAR)
+                    .param("ingestionTokenHash", camera.ingestionTokenHash(), Types.VARCHAR)
                     .update();
         } catch (DuplicateKeyException exception) {
             throw new DuplicateTechnicalReferenceException(exception);

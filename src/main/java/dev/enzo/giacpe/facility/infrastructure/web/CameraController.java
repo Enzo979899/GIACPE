@@ -1,6 +1,7 @@
 package dev.enzo.giacpe.facility.infrastructure.web;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import dev.enzo.giacpe.facility.application.CameraService;
 import dev.enzo.giacpe.facility.domain.model.Camera;
 import dev.enzo.giacpe.facility.domain.model.CameraStatus;
@@ -10,6 +11,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.CacheControl;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -47,8 +49,10 @@ public class CameraController {
 
     @PostMapping
     public ResponseEntity<CameraResponse> create(@Valid @RequestBody CameraRequest request) {
-        Camera camera = cameras.create(request.technicalReference(), request.status());
-        return ResponseEntity.created(URI.create("/api/cameras/" + camera.id())).body(CameraResponse.from(camera));
+        var created = cameras.create(request.technicalReference(), request.status());
+        return ResponseEntity.created(URI.create("/api/cameras/" + created.camera().id()))
+                .cacheControl(CacheControl.noStore())
+                .body(CameraResponse.from(created.camera(), created.ingestionToken()));
     }
 
     @PutMapping("/{id}")
@@ -95,10 +99,15 @@ public class CameraController {
     }
 
     public record CameraResponse(UUID id, String technicalReference, CameraStatus status,
-                                 String videoReference) {
+                                 String videoReference,
+                                 @JsonInclude(JsonInclude.Include.NON_NULL) String ingestionToken) {
         private static CameraResponse from(Camera camera) {
+            return from(camera, null);
+        }
+
+        private static CameraResponse from(Camera camera, String ingestionToken) {
             return new CameraResponse(camera.id(), camera.technicalReference(), camera.status(),
-                    camera.videoReference());
+                    camera.videoReference(), ingestionToken);
         }
     }
 

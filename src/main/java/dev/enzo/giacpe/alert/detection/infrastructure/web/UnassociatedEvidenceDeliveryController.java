@@ -30,7 +30,7 @@ class UnassociatedEvidenceDeliveryController {
     ResponseEntity<Void> deliver(@PathVariable UUID jobId, @PathVariable UUID evidenceId,
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestBody Request request) {
-        var cameraId = credentials.authenticate(authorization);
+        var cameraId = credentials.authenticateForJob(authorization, jobId);
         if (cameraId.isEmpty()) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         if (request.contentBase64() == null || request.contentBase64().length() > MAX_ENCODED
                 || (request.observation() != null && !request.observation().isNull()
