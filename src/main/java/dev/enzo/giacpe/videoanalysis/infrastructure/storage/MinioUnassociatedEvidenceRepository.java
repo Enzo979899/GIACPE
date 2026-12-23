@@ -15,7 +15,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-@ConditionalOnProperty(name = "giacpe.storage.mode", havingValue = "minio")
+@ConditionalOnProperty(name = "giacpe.storage.mode", havingValue = "object-storage")
 class MinioUnassociatedEvidenceRepository implements UnassociatedEvidenceRepository {
     private final JdbcClient jdbc;
     private final ObjectStorage storage;
