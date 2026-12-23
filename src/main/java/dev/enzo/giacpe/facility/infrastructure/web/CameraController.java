@@ -47,8 +47,9 @@ public class CameraController {
 
     @PostMapping
     public ResponseEntity<CameraResponse> create(@Valid @RequestBody CameraRequest request) {
-        Camera camera = cameras.create(request.technicalReference(), request.status());
-        return ResponseEntity.created(URI.create("/api/cameras/" + camera.id())).body(CameraResponse.from(camera));
+        var created = cameras.create(request.technicalReference(), request.status());
+        return ResponseEntity.created(URI.create("/api/cameras/" + created.camera().id()))
+                .body(CameraResponse.from(created.camera(), created.ingestionToken()));
     }
 
     @PutMapping("/{id}")
@@ -97,6 +98,10 @@ public class CameraController {
     public record CameraResponse(UUID id, String technicalReference, CameraStatus status,
                                  String videoReference) {
         private static CameraResponse from(Camera camera) {
+            return from(camera, null);
+        }
+
+        private static CameraResponse from(Camera camera, String ingestionToken) {
             return new CameraResponse(camera.id(), camera.technicalReference(), camera.status(),
                     camera.videoReference());
         }

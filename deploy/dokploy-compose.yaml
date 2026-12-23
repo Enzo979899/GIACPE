@@ -15,7 +15,7 @@ services:
       retries: 10
     networks: [private]
   minio:
-    image: minio/minio:latest
+    image: ${MINIO_IMAGE:?Define MINIO_IMAGE with the trusted MinIO image available on the server}
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
@@ -38,12 +38,7 @@ services:
       DB_NAME: ${DB_NAME}
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
-      GIACPE_STORAGE_MODE: minio
-      MINIO_ENDPOINT: http://minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
-      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
-      MINIO_BUCKET: ${MINIO_BUCKET:-giacpe-media}
-      MINIO_AUTO_CREATE_BUCKET: "true"
+      GIACPE_STORAGE_MODE: object-storage
       GIACPE_OBJECT_STORAGE_ENABLED: "true"
       GIACPE_OBJECT_STORAGE_ENDPOINT: http://minio:9000
       GIACPE_OBJECT_STORAGE_ACCESS_KEY: ${MINIO_ROOT_USER}

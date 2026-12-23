@@ -82,7 +82,7 @@ public class FloorPlanService {
     public Position createCamera(UUID planId, String reference, CameraStatus status) {
         UUID actorId = lockAsAdministrator();
         requirePlan(planId);
-        UUID cameraId = cameras.create(reference, status).id();
+        UUID cameraId = cameras.create(reference, status).camera().id();
         BigDecimal center = new BigDecimal("0.5");
         Position position = new Position(cameraId, center, center);
         repository.savePosition(planId, position);

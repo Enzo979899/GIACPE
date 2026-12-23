@@ -17,7 +17,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-@ConditionalOnProperty(name = "giacpe.storage.mode", havingValue = "minio")
+@ConditionalOnProperty(name = "giacpe.storage.mode", havingValue = "object-storage")
 class MinioAnalysisJobRepository implements AnalysisJobRepository {
     private static final String SELECT = """
             SELECT id, video_id, camera_id, file_name, media_type, size_bytes,

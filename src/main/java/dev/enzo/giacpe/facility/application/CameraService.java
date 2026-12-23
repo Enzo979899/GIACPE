@@ -16,11 +16,18 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.util.Base64;
+import java.util.HexFormat;
 
 @Service
 @PreAuthorize("hasRole('GLOBAL_ADMIN')")
 @Transactional
 public class CameraService {
+
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final CameraRepository cameras;
     private final FacilityAdministrator administrator;
@@ -47,28 +54,30 @@ public class CameraService {
         return cameras.findById(id);
     }
 
-    public Camera create(String technicalReference, CameraStatus status) {
+    public CreatedCamera create(String technicalReference, CameraStatus status) {
         UUID actorId = administrator.currentId();
-        Camera camera = new Camera(UUID.randomUUID(), technicalReference.strip(), status, null);
+        String token = generateToken();
+        Camera camera = new Camera(UUID.randomUUID(), technicalReference.strip(), status, null, hash(token));
         try {
             cameras.insert(camera);
         } catch (DuplicateTechnicalReferenceException exception) {
             throw duplicateReference(exception);
         }
         cameras.appendAuditEvent("CAMERA_CREATED", actorId, null, camera);
-        return camera;
+        return new CreatedCamera(camera, token);
     }
 
     public Optional<Camera> update(UUID id, String technicalReference, CameraStatus status) {
         UUID actorId = administrator.currentId();
         return cameras.findByIdForUpdate(id).map(before -> saveChange(
-                actorId, before, new Camera(id, technicalReference.strip(), status, before.videoReference())));
+                actorId, before, new Camera(id, technicalReference.strip(), status, before.videoReference(),
+                        before.ingestionTokenHash())));
     }
 
     public Optional<Camera> changeStatus(UUID id, CameraStatus status) {
         UUID actorId = administrator.currentId();
         return cameras.findByIdForUpdate(id).map(before -> saveChange(actorId, before,
-                new Camera(id, before.technicalReference(), status, before.videoReference())));
+                new Camera(id, before.technicalReference(), status, before.videoReference(), before.ingestionTokenHash())));
     }
 
     public void delete(UUID id) {
@@ -95,7 +104,7 @@ public class CameraService {
         Camera before = cameras.findByIdForUpdate(id)
                 .orElseThrow(() -> new ApplicationException(Kind.NOT_FOUND, "Camera not found"));
         Camera inactive = saveChange(actorId, before, new Camera(id, before.technicalReference(),
-                CameraStatus.INACTIVE, before.videoReference()));
+                CameraStatus.INACTIVE, before.videoReference(), before.ingestionTokenHash()));
         cameras.archive(id);
         cameras.appendAuditEvent("CAMERA_ARCHIVED", actorId, before, inactive);
     }
@@ -108,7 +117,7 @@ public class CameraService {
         }
 
         return cameras.findByIdForUpdate(id).map(before -> saveChange(actorId, before,
-                new Camera(id, before.technicalReference(), before.status(), reference)));
+                new Camera(id, before.technicalReference(), before.status(), reference, before.ingestionTokenHash())));
     }
 
     private Camera saveChange(UUID actorId, Camera before, Camera after) {
@@ -137,5 +146,22 @@ public class CameraService {
 
     private ApplicationException duplicateReference(DuplicateTechnicalReferenceException cause) {
         return new ApplicationException(Kind.CONFLICT, "Camera technical reference already exists", cause);
+    }
+
+    public record CreatedCamera(Camera camera, String ingestionToken) {}
+
+    private static String generateToken() {
+        byte[] bytes = new byte[32];
+        RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static String hash(String token) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(token.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is required", exception);
+        }
     }
 }

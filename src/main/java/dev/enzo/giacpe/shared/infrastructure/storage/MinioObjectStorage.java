@@ -17,18 +17,18 @@ import java.io.InputStream;
 import java.util.Objects;
 
 @Component("videoAnalysisMinioObjectStorage")
-@ConditionalOnProperty(name = "giacpe.storage.mode", havingValue = "minio")
+@ConditionalOnProperty(name = "giacpe.storage.mode", havingValue = "object-storage")
 class MinioObjectStorage implements ObjectStorage {
     private final MinioClient client;
     private final String bucket;
     private final boolean autoCreateBucket;
 
     MinioObjectStorage(
-            @Value("${giacpe.storage.minio.endpoint}") String endpoint,
-            @Value("${giacpe.storage.minio.access-key}") String accessKey,
-            @Value("${giacpe.storage.minio.secret-key}") String secretKey,
-            @Value("${giacpe.storage.minio.bucket}") String bucket,
-            @Value("${giacpe.storage.minio.auto-create-bucket:true}") boolean autoCreateBucket) {
+            @Value("${giacpe.object-storage.endpoint}") String endpoint,
+            @Value("${giacpe.object-storage.access-key}") String accessKey,
+            @Value("${giacpe.object-storage.secret-key}") String secretKey,
+            @Value("${giacpe.object-storage.bucket}") String bucket,
+            @Value("${giacpe.object-storage.auto-create-bucket:true}") boolean autoCreateBucket) {
         if (endpoint == null || endpoint.isBlank() || accessKey == null || accessKey.isBlank()
                 || secretKey == null || secretKey.isBlank() || bucket == null || bucket.isBlank()) {
             throw new IllegalStateException("MinIO requires endpoint, access key, secret key and bucket");

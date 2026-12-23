@@ -18,6 +18,7 @@ import java.security.SecureRandom;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
+import java.util.Optional;
 
 import static dev.enzo.giacpe.shared.application.ApplicationException.Kind.*;
 
@@ -105,6 +106,14 @@ public class VideoAnalysisService {
         if (!jobs.markStatus(id, hash(token), status, update.result(), cleanError(update.error()))) {
             throw new ApplicationException(CONFLICT, "Invalid analysis status transition");
         }
+    }
+
+    public Optional<UUID> authenticateJobToken(UUID id, String token) {
+        if (id == null || token == null || token.isBlank()
+                || !jobs.hasValidDownloadToken(id, hash(token))) {
+            return Optional.empty();
+        }
+        return jobs.findById(id).map(AnalysisJob::cameraId);
     }
 
     @Transactional

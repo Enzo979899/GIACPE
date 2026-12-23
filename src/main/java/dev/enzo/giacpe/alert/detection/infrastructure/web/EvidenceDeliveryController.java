@@ -34,8 +34,12 @@ class EvidenceDeliveryController {
     @PutMapping(path = PATH, consumes = {"image/jpeg", "image/png", "video/mp4"})
     ResponseEntity<DeliveryResponse> deliver(@PathVariable UUID eventId, @PathVariable Type type,
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = "X-GIACPE-Analysis-Job", required = false) String analysisJob,
             @RequestHeader(HttpHeaders.CONTENT_TYPE) MediaType contentType, HttpServletRequest request) throws IOException {
-        var cameraId = credentials.authenticate(authorization);
+        UUID jobId = null;
+        try { if (analysisJob != null && !analysisJob.isBlank()) jobId = UUID.fromString(analysisJob); }
+        catch (IllegalArgumentException ignored) { }
+        var cameraId = credentials.authenticateForJob(authorization, jobId);
         if (cameraId.isEmpty()) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .header(HttpHeaders.WWW_AUTHENTICATE, "Bearer").build();
