@@ -47,18 +47,33 @@ public class PostgresNotificationStore implements NotificationQuery, Notificatio
     @Override
     public List<NotificationInboxEntry> findInboxByEmail(String email) {
         return jdbc.sql("""
-                SELECT n.id, n.event_type, n.description, n.occurred_at, n.reference_type, n.reference_id, n.read_at
+                SELECT n.id, n.event_type, n.description, n.occurred_at, n.reference_type, n.reference_id, n.read_at,
+                       c.id AS case_id, c.type AS case_type, c.scope
                 FROM internal_notifications n JOIN users u ON n.recipient_id = u.id
+                LEFT JOIN resolution_requests r ON n.reference_type = 'RESOLUTION_REQUEST' AND r.id = n.reference_id
+                LEFT JOIN incidents i ON i.id = CASE n.reference_type
+                    WHEN 'INCIDENT' THEN n.reference_id WHEN 'RESOLUTION_REQUEST' THEN r.incident_id END
+                LEFT JOIN (
+                    SELECT id, alert_id, type, responsible_officer_id, 'ACTIVE' AS scope FROM active_attention_cases
+                    UNION ALL
+                    SELECT id, alert_id, type, responsible_officer_id, 'ARCHIVED' FROM closed_operational_cases
+                    WHERE archived_at IS NOT NULL
+                ) c ON c.alert_id = CASE WHEN n.reference_type = 'ALERT' THEN n.reference_id ELSE i.alert_id END
+                    AND (u.role IN ('MANAGER', 'GLOBAL_ADMIN')
+                         OR (u.role = 'FIELD_OFFICER' AND c.responsible_officer_id = u.id))
                 WHERE lower(u.email) = lower(:email) AND u.enabled AND u.activation_status = 'ACTIVATED'
                 ORDER BY n.occurred_at DESC, n.id DESC
                 """)
                 .param("email", email)
                 .query((row, index) -> {
                     OffsetDateTime readAt = row.getObject("read_at", OffsetDateTime.class);
+                    UUID caseId = row.getObject("case_id", UUID.class);
+                    var target = caseId == null ? null : new NotificationInboxEntry.Target(
+                            row.getString("case_type"), caseId, row.getString("scope"));
                     return new NotificationInboxEntry(row.getObject("id", UUID.class), row.getString("event_type"),
                             row.getString("description"), row.getObject("occurred_at", OffsetDateTime.class).toInstant(),
                             row.getString("reference_type"), row.getObject("reference_id", UUID.class),
-                            readAt == null ? null : readAt.toInstant());
+                            readAt == null ? null : readAt.toInstant(), target);
                 })
                 .list();
     }
