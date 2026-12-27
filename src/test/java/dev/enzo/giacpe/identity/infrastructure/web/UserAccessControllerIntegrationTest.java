@@ -198,6 +198,9 @@ class UserAccessControllerIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.floorId").isEmpty());
         mockMvc.perform(setFloor(officerId, firstFloorId).session(managerSession).with(csrf()))
                 .andExpect(status().isNoContent());
+        assertListedFloor(managerSession, officerId, firstFloorId);
+        mockMvc.perform(get(FLOOR_PATH, officerId).session(managerSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.floorId").value(firstFloorId.toString()));
         mockMvc.perform(setFloor(anotherOfficerId, firstFloorId).session(adminSession).with(csrf()))
                 .andExpect(status().isNoContent());
         mockMvc.perform(setFloor(officerId, firstFloorId).session(adminSession).with(csrf()))
@@ -210,6 +213,7 @@ class UserAccessControllerIntegrationTest {
                 .andExpect(status().isNoContent());
         mockMvc.perform(get(FLOOR_PATH, officerId).session(managerSession))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.floorId").value(secondFloorId.toString()));
+        assertListedFloor(managerSession, officerId, secondFloorId);
         mockMvc.perform(delete(FLOOR_PATH, officerId).session(managerSession).with(csrf()))
                 .andExpect(status().isNoContent());
         mockMvc.perform(delete(FLOOR_PATH, officerId).session(adminSession).with(csrf()))
@@ -219,10 +223,21 @@ class UserAccessControllerIntegrationTest {
         mockMvc.perform(get(FLOOR_PATH, anotherOfficerId).session(managerSession))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.floorId").value(firstFloorId.toString()));
 
+        assertListedFloor(managerSession, officerId, null);
         assertEquals(List.of(
                 new FloorChange(manager.getUserId(), null, firstFloorId),
                 new FloorChange(admin.getUserId(), firstFloorId, secondFloorId),
                 new FloorChange(manager.getUserId(), secondFloorId, null)), floorChanges(officerId));
+    }
+
+    private void assertListedFloor(MockHttpSession session, UUID officerId, UUID floorId) throws Exception {
+        String body = mockMvc.perform(get("/api/users/field-officers").session(session))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        var officer = new JsonMapper().readTree(body).valueStream()
+                .filter(row -> officerId.toString().equals(row.path("id").asString())).findFirst().orElseThrow();
+        assertTrue(officer.has("floorId"));
+        if (floorId == null) assertTrue(officer.get("floorId").isNull());
+        else assertEquals(floorId.toString(), officer.get("floorId").asString());
     }
 
     @Test
