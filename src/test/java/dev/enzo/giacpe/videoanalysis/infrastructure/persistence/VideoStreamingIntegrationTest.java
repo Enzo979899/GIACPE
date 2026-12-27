@@ -1,6 +1,17 @@
 package dev.enzo.giacpe.videoanalysis.infrastructure.persistence;
 
 import dev.enzo.giacpe.TestcontainersConfiguration;
+import dev.enzo.giacpe.identity.domain.model.ActivationStatus;
+import dev.enzo.giacpe.identity.domain.model.User;
+import dev.enzo.giacpe.identity.domain.model.UserRole;
+import dev.enzo.giacpe.identity.domain.repository.UserRepository;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import tools.jackson.databind.json.JsonMapper;
+import java.time.Instant;
+
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import dev.enzo.giacpe.videoanalysis.domain.model.AnalysisJob;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -35,6 +46,58 @@ class VideoStreamingIntegrationTest {
     @Autowired private PostgresAnalysisJobRepository repository;
     @Autowired private JdbcClient jdbc;
     @Autowired private MockMvc mvc;
+
+    @Autowired private UserRepository users;
+    @Autowired private UserDetailsService principals;
+
+    private RequestPostProcessor viewer(UserRole role) {
+        UUID id = UUID.randomUUID();
+        String email = id + "@example.com";
+        Instant now = Instant.now();
+        users.save(new User(id, "Viewer", email, "unused", role, ActivationStatus.ACTIVATED, true, now, now));
+        return user(principals.loadUserByUsername(email));
+    }
+
+    @Test
+    void jobInboxMatchesDetailAsProcessingAdvances() throws Exception {
+        var manager = viewer(UserRole.MANAGER);
+        String path = "/api/video-analysis/jobs";
+        UUID cameraId = UUID.randomUUID();
+        jdbc.sql("INSERT INTO cameras (id, technical_reference, status) VALUES (:id, 'inbox-test', 'ACTIVE')")
+                .param("id", cameraId).update();
+        var job = new AnalysisJob(UUID.randomUUID(), UUID.randomUUID(), cameraId, "sample.mp4", "video/mp4",
+                1, null, AnalysisJob.Status.QUEUED, null, null, null, null);
+        byte[] token = {1};
+        repository.save(job, new ByteArrayInputStream(new byte[]{1}), token);
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mvc.perform(get(path).with(viewer(UserRole.FIELD_OFFICER))).andExpect(status().isForbidden());
+        mvc.perform(multipart(path).file("video", new byte[]{1}).param("cameraId", cameraId.toString())
+                .with(csrf()).with(manager)).andExpect(status().isForbidden());
+        String result = "{\"alertDecision\":\"PENDING_HUMAN_REVIEW\"}";
+        for (var state : java.util.List.of("QUEUED", "DISPATCHED", "RUNNING", "SUCCEEDED")) {
+            switch (state) {
+                case "DISPATCHED" -> repository.markDispatched(job.id());
+                case "RUNNING" -> assertTrue(repository.markStatus(job.id(), token, AnalysisJob.Status.RUNNING, null, null));
+                case "SUCCEEDED" -> assertTrue(repository.completeForCamera(job.id(), cameraId, result));
+            }
+            var json = new JsonMapper();
+            var detail = json.readTree(mvc.perform(get(path + "/{id}", job.id()).with(manager))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+            var listed = json.readTree(mvc.perform(get(path).with(manager))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+            assertEquals(detail, listed.get(0));
+            assertEquals(state, detail.get("status").asString());
+            assertEquals(job.id().toString(), detail.get("id").asString());
+            assertEquals(job.videoId().toString(), detail.get("videoId").asString());
+            assertEquals(cameraId.toString(), detail.get("cameraId").asString());
+            assertEquals("sample.mp4", detail.get("fileName").asString());
+            assertTrue(detail.get("error").isNull());
+            assertFalse(Instant.parse(detail.get("updatedAt").asString())
+                    .isBefore(Instant.parse(detail.get("createdAt").asString())));
+            if ("SUCCEEDED".equals(state)) assertEquals(json.readTree(result), json.readTree(detail.get("result").asString()));
+            else assertTrue(detail.get("result").isNull());
+        }
+    }
 
     @Test
     void storesAndStreamsMultipleChunksAndRejectsWrongToken() throws Exception {

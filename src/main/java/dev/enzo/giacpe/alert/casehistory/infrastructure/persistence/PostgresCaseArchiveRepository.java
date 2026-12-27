@@ -26,17 +26,10 @@ class PostgresCaseArchiveRepository implements CaseArchiveRepository {
     @Override
     public List<ArchiveCase> list(boolean archived, Optional<UUID> officerScope, ArchiveCaseFilter filter) {
         return jdbc.sql("""
-                SELECT * FROM (
-                    SELECT COALESCE(i.id, a.id) AS id, a.id AS alert_id,
-                           CASE WHEN i.id IS NULL THEN 'ALERT' ELSE 'INCIDENT' END AS type,
-                           COALESCE(i.status, a.status) AS status, a.detected_at, a.detection_type,
-                           COALESCE(i.max_priority, a.max_priority) AS max_priority, a.archived_at
-                    FROM alerts a LEFT JOIN incidents i ON i.alert_id = a.id
-                    WHERE (a.archived_at IS NOT NULL) = :archived
-                      AND (CAST(:officer AS uuid) IS NULL OR i.responsible_officer_id = :officer)
-                      AND (i.status = 'RESOLVED' OR (i.id IS NULL AND a.status = 'DISCARDED'))
-                ) cases
-                WHERE (CAST(:type AS text) IS NULL OR type = :type)
+                SELECT * FROM closed_operational_cases
+                WHERE (archived_at IS NOT NULL) = :archived
+                  AND (CAST(:officer AS uuid) IS NULL OR responsible_officer_id = :officer)
+                  AND (CAST(:type AS text) IS NULL OR type = :type)
                   AND (CAST(:status AS text) IS NULL OR status = :status)
                   AND (CAST(:detectionType AS text) IS NULL OR detection_type = :detectionType)
                   AND (CAST(:priority AS text) IS NULL OR max_priority = :priority)

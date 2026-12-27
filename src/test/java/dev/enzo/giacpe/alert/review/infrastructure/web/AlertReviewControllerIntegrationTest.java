@@ -280,7 +280,10 @@ class AlertReviewControllerIntegrationTest {
         }
 
         mvc.perform(get(inbox).session(manager))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].readStatus").value("PENDING"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].readStatus").value("PENDING"))
+                .andExpect(jsonPath("$[0].target.id").value(alert.toString()))
+                .andExpect(jsonPath("$[0].target.type").value("ALERT"))
+                .andExpect(jsonPath("$[0].target.scope").value("ACTIVE"));
         mvc.perform(put(read, notification).session(manager)).andExpect(status().isForbidden());
         mvc.perform(put(read, notification).with(csrf())).andExpect(status().isUnauthorized());
         mvc.perform(put(read, notification).session(login(UserRole.FIELD_OFFICER)).with(csrf()))
@@ -298,7 +301,43 @@ class AlertReviewControllerIntegrationTest {
                 .andExpect(jsonPath("$[0].readAt").isNotEmpty());
         mvc.perform(get(inbox).session(admin))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].readStatus").value("PENDING"));
-        assertEquals("PENDING", alertStatus(alert));
+        UUID incident = confirm(alert, admin);
+        mvc.perform(get(inbox).session(manager))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(notification.toString()))
+                .andExpect(jsonPath("$[0].referenceId").value(alert.toString()))
+                .andExpect(jsonPath("$[0].target.id").value(incident.toString()))
+                .andExpect(jsonPath("$[0].target.type").value("INCIDENT"));
+    }
+
+    @Test
+    void historicalNoticeRemainsReadableWhenItsReferenceIsMissingOrForbidden() throws Exception {
+        var officer = login(UserRole.FIELD_OFFICER);
+        UUID recipient = reviewers.getLast();
+        UUID alert = pending(true);
+        for (UUID reference : List.of(alert, UUID.randomUUID())) {
+            jdbc.sql("""
+                    INSERT INTO internal_notifications
+                        (id, recipient_id, event_type, description, occurred_at, reference_type, reference_id)
+                    VALUES (:id, :recipient, 'ALERT_CREATED', 'Historical notice', now(), 'ALERT', :reference)
+                    """).param("id", UUID.randomUUID()).param("recipient", recipient)
+                    .param("reference", reference).update();
+        }
+        mvc.perform(get("/api/notifications").session(officer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].target").value(nullValue()))
+                .andExpect(jsonPath("$[1].target").value(nullValue()));
+        var manager = login(UserRole.MANAGER);
+        mvc.perform(get("/api/notifications").session(manager))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        jdbc.sql("""
+                INSERT INTO internal_notifications
+                    (id, recipient_id, event_type, description, occurred_at, reference_type, reference_id)
+                VALUES (:id, :recipient, 'RESOLUTION_REQUEST_SUBMITTED', :description, now(), 'RESOLUTION_REQUEST', :missing)
+                """).param("id", UUID.randomUUID()).param("recipient", reviewers.getLast())
+                .param("description", "Historical notice for " + alert).param("missing", UUID.randomUUID()).update();
+        mvc.perform(get("/api/notifications").session(manager))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].target").value(nullValue()));
     }
 
     @Test
@@ -726,6 +765,8 @@ class AlertReviewControllerIntegrationTest {
                 .andExpect(jsonPath("$[0].eventType").value("RESOLUTION_REQUEST_REJECTED"))
                 .andExpect(jsonPath("$[0].referenceType").value("RESOLUTION_REQUEST"))
                 .andExpect(jsonPath("$[0].referenceId").value(request.toString()))
+                .andExpect(jsonPath("$[0].target.id").value(incident.toString()))
+                .andExpect(jsonPath("$[0].target.scope").value("ACTIVE"))
                 .andExpect(jsonPath("$[0].description").isNotEmpty())
                 .andExpect(jsonPath("$[0].occurredAt").isNotEmpty())
                 .andExpect(jsonPath("$[1].eventType").value("INCIDENT_OFFICER_ASSIGNED"));
@@ -801,6 +842,10 @@ class AlertReviewControllerIntegrationTest {
                 .andExpect(jsonPath("$.maxPriority").value("HIGH"))
                 .andExpect(jsonPath("$.responsibleOfficerId").value(secondId.toString()));
         assertEquals("Responsible officer reassigned", transitionReason(incident, firstRequest, managerId, "CANCELLED"));
+        mvc.perform(get("/api/notifications").session(first))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[*].target.id").isEmpty());
+        mvc.perform(get("/api/notifications").session(second))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].target.id").value(incident.toString()));
         mvc.perform(rejection(incident, firstRequest, admin, "Too late").with(csrf())).andExpect(status().isConflict());
         mvc.perform(submission(incident, first).with(csrf())).andExpect(status().isForbidden());
         mvc.perform(submission(incident, second).with(csrf())).andExpect(status().isCreated());
@@ -847,6 +892,7 @@ class AlertReviewControllerIntegrationTest {
                                     """))
                     .andExpect(status().isNoContent());
         }
+        mvc.perform(get("/api/notifications").session(officer)).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/incidents/{id}", incident).session(manager))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("IN_PROGRESS"))
@@ -991,6 +1037,9 @@ class AlertReviewControllerIntegrationTest {
         mvc.perform(exceptionalClosure(incident, admin, "Situation controlled").with(csrf()))
                 .andExpect(status().isNoContent());
 
+        mvc.perform(get("/api/notifications").session(officer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].readStatus").value("PENDING"))
+                .andExpect(jsonPath("$[0].target").value(nullValue()));
         mvc.perform(get(candidates).session(admin))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
@@ -1007,6 +1056,10 @@ class AlertReviewControllerIntegrationTest {
         mvc.perform(post(ALERTS + "/{id}/archive", discarded).session(admin).with(csrf()))
                 .andExpect(status().isNoContent());
 
+        mvc.perform(get("/api/notifications").session(officer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].target.id").value(incident.toString()))
+                .andExpect(jsonPath("$[0].target.type").value("INCIDENT"))
+                .andExpect(jsonPath("$[0].target.scope").value("ARCHIVED"));
         mvc.perform(get(archived)).andExpect(status().isUnauthorized());
         mvc.perform(get(archived).session(manager))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2));
@@ -1153,8 +1206,9 @@ class AlertReviewControllerIntegrationTest {
 
         mvc.perform(approval(incident, pendingRequestId(incident), manager).with(csrf()))
                 .andExpect(status().isNoContent());
-        var operationalViews = List.of(summary, "/api/dashboard/active-attention", "/api/map/markers",
-                "/api/notifications");
+        mvc.perform(get("/api/notifications").session(admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[*].target.id").isEmpty());
+        var operationalViews = List.of(summary, "/api/dashboard/active-attention", "/api/map/markers");
         var beforeArchive = new ArrayList<String>();
         for (String view : operationalViews) {
             beforeArchive.add(mvc.perform(get(view).session(admin)).andExpect(status().isOk())
@@ -1172,6 +1226,12 @@ class AlertReviewControllerIntegrationTest {
             assertEquals(204, second.get(10, TimeUnit.SECONDS));
         }
         mvc.perform(post(incidentArchive, incident).session(admin).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(get("/api/notifications").session(admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[*].target.id", org.hamcrest.Matchers.everyItem(
+                        org.hamcrest.Matchers.is(incident.toString()))))
+                .andExpect(jsonPath("$[0].target.scope").value("ARCHIVED"))
+                .andExpect(jsonPath("$[1].target.scope").value("ARCHIVED"));
         for (int i = 0; i < operationalViews.size(); i++) {
             mvc.perform(get(operationalViews.get(i)).session(admin)).andExpect(status().isOk())
                     .andExpect(content().json(beforeArchive.get(i)));
