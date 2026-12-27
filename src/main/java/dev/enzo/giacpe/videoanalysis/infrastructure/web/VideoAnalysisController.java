@@ -85,7 +85,15 @@ public class VideoAnalysisController {
                        String result, String error, java.time.Instant createdAt, java.time.Instant updatedAt) {
         static JobResponse from(AnalysisJob job) {
             return new JobResponse(job.id(), job.videoId(), job.cameraId(), job.fileName(), job.status().name(),
-                    job.result(), job.errorMessage(), job.createdAt(), job.updatedAt());
+                    job.result(), operatorError(job), job.createdAt(), job.updatedAt());
+        }
+
+        private static String operatorError(AnalysisJob job) {
+            if (job.status() != AnalysisJob.Status.FAILED) return null;
+            if (job.errorMessage() != null && job.errorMessage().startsWith("DISPATCH_FAILED:")) {
+                return "Could not send the video for analysis.";
+            }
+            return "Video analysis failed.";
         }
     }
 }

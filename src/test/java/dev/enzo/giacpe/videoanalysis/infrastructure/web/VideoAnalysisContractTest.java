@@ -17,6 +17,17 @@ class VideoAnalysisContractTest {
     private final JsonMapper json = new JsonMapper();
 
     @Test
+    void failedJobsExposeOnlyOperatorMessages() {
+        for (String diagnostic : java.util.List.of("DISPATCH_FAILED: internal URL", "Traceback: private token")) {
+            var job = new AnalysisJob(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "test.mp4",
+                    "video/mp4", 1, null, AnalysisJob.Status.FAILED, null, diagnostic, null, null);
+            var expected = diagnostic.startsWith("DISPATCH_FAILED:")
+                    ? "Could not send the video for analysis." : "Video analysis failed.";
+            assertEquals(expected, VideoAnalysisController.JobResponse.from(job).error());
+        }
+    }
+
+    @Test
     void sendsLengthDelimitedJobWithWorkerModelIds() throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var length = new AtomicReference<String>();
