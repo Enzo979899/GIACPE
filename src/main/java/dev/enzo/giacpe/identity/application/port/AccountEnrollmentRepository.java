@@ -12,11 +12,13 @@ public interface AccountEnrollmentRepository {
 
     OffsetDateTime issueInvitation(UUID userId, String tokenHash);
 
-    Optional<OffsetDateTime> renewExpiredInvitation(UUID userId, String tokenHash);
+    Optional<RenewedInvitation> renewExpiredInvitation(UUID userId, String tokenHash);
 
     Optional<UUID> consumeInvitation(String tokenHash);
 
     void appendAuditEvent(String eventType, UUID actorId, UUID subjectId);
+
+    record RenewedInvitation(String email, OffsetDateTime expiresAt) {}
 
     class EmailAlreadyRegisteredException extends RuntimeException {
         public EmailAlreadyRegisteredException(Throwable cause) {

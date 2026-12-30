@@ -1,17 +1,22 @@
 package dev.enzo.giacpe.identity.infrastructure.web;
 
 import dev.enzo.giacpe.identity.application.AccountEnrollmentService;
+import dev.enzo.giacpe.identity.application.port.ActivationInvitationEmail.DeliveryFailedException;
 import dev.enzo.giacpe.identity.domain.model.UserRole;
+import dev.enzo.giacpe.identity.infrastructure.ActivationInvitationLink;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -19,8 +24,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.net.URI;
-import java.net.URISyntaxException;
+import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
@@ -29,38 +33,19 @@ import java.util.UUID;
 public class AccountEnrollmentController {
 
     private final AccountEnrollmentService enrollment;
-    private final URI activationPageUrl;
+    private final ActivationInvitationLink activationLink;
 
     public AccountEnrollmentController(
             AccountEnrollmentService enrollment,
-            @Value("${giacpe.activation-page-url:http://localhost:8080/activate}")
-            String activationPageUrl) {
+            ActivationInvitationLink activationLink) {
         this.enrollment = enrollment;
-        this.activationPageUrl = validateActivationPageUrl(activationPageUrl);
-    }
-
-    private static URI validateActivationPageUrl(String configuredUrl) {
-        String error = "giacpe.activation-page-url must be an absolute HTTP or HTTPS URL with a valid host and port";
-        URI url;
-        try {
-            url = new URI(configuredUrl).parseServerAuthority();
-        } catch (URISyntaxException exception) {
-            throw new IllegalArgumentException(error);
-        }
-
-        String scheme = url.getScheme();
-        int port = url.getPort();
-        if ((!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))
-                || url.getHost() == null || port == 0 || port > 65535) {
-            throw new IllegalArgumentException(error);
-        }
-        return url;
+        this.activationLink = activationLink;
     }
 
     @PostMapping("/preauthorizations")
     public ResponseEntity<ActivationInvitationResponse> preauthorize(
             @Valid @RequestBody PreauthorizeUserRequest request) {
-        var invitation = enrollment.preauthorize(request.name(), request.email(), request.role());
+        var invitation = enrollment.invite(request.name(), request.email(), request.role());
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .cacheControl(CacheControl.noStore())
@@ -83,12 +68,27 @@ public class AccountEnrollmentController {
         enrollment.activate(request.token(), request.password());
     }
 
+    @ExceptionHandler(DeliveryFailedException.class)
+    public void handleDeliveryFailure(DeliveryFailedException exception, HttpServletResponse response)
+            throws IOException {
+        response.sendError(HttpStatus.SERVICE_UNAVAILABLE.value(), exception.getMessage());
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public void handleInvalidRequest(MethodArgumentNotValidException exception, HttpServletResponse response)
+            throws IOException {
+        response.sendError(exception.getStatusCode().value(), exception.getBody().getDetail());
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public void handleUnreadableRequest(HttpServletResponse response) throws IOException {
+        response.sendError(HttpStatus.BAD_REQUEST.value());
+    }
+
     private ActivationInvitationResponse toResponse(
             AccountEnrollmentService.IssuedInvitation invitation) {
-        String activationUrl = activationPageUrl.resolve("#token=" + invitation.token()).toASCIIString();
-
         return new ActivationInvitationResponse(
-                invitation.userId(), activationUrl, invitation.expiresAt());
+                invitation.userId(), activationLink.forToken(invitation.token()), invitation.expiresAt());
     }
 
     public record PreauthorizeUserRequest(

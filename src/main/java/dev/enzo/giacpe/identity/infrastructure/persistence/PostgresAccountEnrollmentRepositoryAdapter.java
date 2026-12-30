@@ -49,7 +49,7 @@ public class PostgresAccountEnrollmentRepositoryAdapter implements AccountEnroll
     }
 
     @Override
-    public Optional<OffsetDateTime> renewExpiredInvitation(UUID userId, String tokenHash) {
+    public Optional<RenewedInvitation> renewExpiredInvitation(UUID userId, String tokenHash) {
         return jdbc.sql("""
                 UPDATE activation_invitations AS invitation
                 SET token_hash = :tokenHash,
@@ -61,11 +61,12 @@ public class PostgresAccountEnrollmentRepositoryAdapter implements AccountEnroll
                   AND NOT account.archived
                   AND invitation.consumed_at IS NULL
                   AND invitation.expires_at <= clock_timestamp()
-                RETURNING invitation.expires_at
+                RETURNING account.email, invitation.expires_at
                 """)
                 .param("userId", userId)
                 .param("tokenHash", tokenHash)
-                .query((row, index) -> row.getObject("expires_at", OffsetDateTime.class))
+                .query((row, index) -> new RenewedInvitation(row.getString("email"),
+                        row.getObject("expires_at", OffsetDateTime.class)))
                 .optional();
     }
 

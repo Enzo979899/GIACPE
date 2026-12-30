@@ -1,6 +1,7 @@
 package dev.enzo.giacpe.identity.application;
 
 import dev.enzo.giacpe.identity.application.port.AccountEnrollmentRepository;
+import dev.enzo.giacpe.identity.application.port.ActivationInvitationEmail;
 import dev.enzo.giacpe.identity.application.port.UserAccessRepository;
 import dev.enzo.giacpe.identity.domain.model.ActivationStatus;
 import dev.enzo.giacpe.identity.domain.model.User;
@@ -29,6 +30,7 @@ public class AccountEnrollmentService {
 
     private final UserRepository users;
     private final AccountEnrollmentRepository enrollment;
+    private final ActivationInvitationEmail invitationEmail;
     private final UserAccessRepository access;
     private final PasswordEncoder passwordEncoder;
     private final ActiveGlobalAdministratorLookup administrators;
@@ -36,17 +38,19 @@ public class AccountEnrollmentService {
 
     public AccountEnrollmentService(UserRepository users,
                                     AccountEnrollmentRepository enrollment,
+                                    ActivationInvitationEmail invitationEmail,
                                     UserAccessRepository access, PasswordEncoder passwordEncoder,
                                     ActiveGlobalAdministratorLookup administrators) {
         this.users = users;
         this.enrollment = enrollment;
+        this.invitationEmail = invitationEmail;
         this.access = access;
         this.passwordEncoder = passwordEncoder;
         this.administrators = administrators;
     }
 
     @PreAuthorize("hasRole('GLOBAL_ADMIN')")
-    public IssuedInvitation preauthorize(String name, String email, UserRole role) {
+    public IssuedInvitation invite(String name, String email, UserRole role) {
         UUID actorId = currentGlobalAdminId();
         User user = User.createPending(name, email, role, Instant.now());
 
@@ -61,6 +65,7 @@ public class AccountEnrollmentService {
         String token = generateToken();
         OffsetDateTime expiresAt = enrollment.issueInvitation(userId, hashToken(token));
         enrollment.appendAuditEvent("USER_PREAUTHORIZED", actorId, userId);
+        invitationEmail.send(user.getEmail(), token, expiresAt);
         return new IssuedInvitation(userId, token, expiresAt);
     }
 
@@ -69,12 +74,13 @@ public class AccountEnrollmentService {
         access.lockAccessChanges();
         UUID actorId = currentGlobalAdminId();
         String token = generateToken();
-        OffsetDateTime expiresAt = enrollment.renewExpiredInvitation(userId, hashToken(token))
+        var renewed = enrollment.renewExpiredInvitation(userId, hashToken(token))
                 .orElseThrow(() -> new ApplicationException(Kind.CONFLICT,
                         "The account has no expired invitation that can be renewed"));
 
         enrollment.appendAuditEvent("ACTIVATION_INVITATION_RENEWED", actorId, userId);
-        return new IssuedInvitation(userId, token, expiresAt);
+        invitationEmail.send(renewed.email(), token, renewed.expiresAt());
+        return new IssuedInvitation(userId, token, renewed.expiresAt());
     }
 
     public void activate(String token, String password) {

@@ -1,15 +1,20 @@
 package dev.enzo.giacpe.identity.infrastructure.web;
 
 import dev.enzo.giacpe.TestcontainersConfiguration;
+import dev.enzo.giacpe.identity.application.port.ActivationInvitationEmail;
+import dev.enzo.giacpe.identity.application.port.ActivationInvitationEmail.DeliveryFailedException;
 import dev.enzo.giacpe.identity.domain.model.ActivationStatus;
 import dev.enzo.giacpe.identity.domain.model.User;
 import dev.enzo.giacpe.identity.domain.model.UserRole;
 import dev.enzo.giacpe.identity.domain.repository.UserRepository;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
@@ -17,8 +22,11 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.transaction.TestTransaction;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.UnexpectedRollbackException;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
@@ -29,6 +37,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -42,6 +51,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration.class)
 @Transactional
+@ExtendWith(OutputCaptureExtension.class)
 class AccountEnrollmentControllerIntegrationTest {
 
     private static final String PASSWORD = "SecurePassword123!";
@@ -63,6 +73,9 @@ class AccountEnrollmentControllerIntegrationTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @MockitoBean
+    private ActivationInvitationEmail invitationEmail;
 
     private Invitation preauthorize(MockHttpSession session, String email) throws Exception {
         var response = mockMvc.perform(preauthorizationRequest(email).session(session).with(csrf()))
@@ -173,6 +186,7 @@ class AccountEnrollmentControllerIntegrationTest {
         User admin = createActiveUser(UserRole.GLOBAL_ADMIN);
         String email = uniqueEmail();
         Invitation invitation = preauthorize(login(admin.getEmail()), email);
+        verify(invitationEmail).send(email, invitation.token(), invitation.expiresAt());
 
         User pending = userRepository.findById(invitation.userId()).orElseThrow();
         assertEquals(email, pending.getEmail());
@@ -250,6 +264,7 @@ class AccountEnrollmentControllerIntegrationTest {
         }
 
         assertTrue(userRepository.findByEmail(email).isEmpty());
+        verifyNoInteractions(invitationEmail);
     }
 
     @Test
@@ -263,13 +278,46 @@ class AccountEnrollmentControllerIntegrationTest {
                 .andExpect(status().isForbidden());
         mockMvc.perform(activationRequest("a".repeat(43)))
                 .andExpect(status().isForbidden());
+        verifyNoInteractions(invitationEmail);
+    }
+
+    @Test
+    void shouldRejectInvalidActivationWithoutLoggingCredentials(CapturedOutput output) throws Exception {
+        String invalidToken = UUID.randomUUID().toString();
+        String invalidPassword = "@" + UUID.randomUUID();
+        String unquotedToken = "invalid" + UUID.randomUUID().toString().replace("-", "");
+
+        mockMvc.perform(activationRequest(invalidToken, invalidPassword).with(csrf()))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post(ACTIVATION).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"token\":%s}".formatted(unquotedToken)))
+                .andExpect(status().isBadRequest());
+
+        assertFalse(output.getAll().contains(invalidToken));
+        assertFalse(output.getAll().contains(invalidPassword));
+        assertFalse(output.getAll().contains(unquotedToken));
+    }
+
+    @Test
+    void shouldRollBackPreauthorizationWhenEmailDeliveryFails() throws Exception {
+        var session = login(createActiveUser(UserRole.GLOBAL_ADMIN).getEmail());
+        String email = uniqueEmail();
+        doThrow(new DeliveryFailedException()).when(invitationEmail).send(eq(email), anyString(), any());
+
+        mockMvc.perform(preauthorizationRequest(email).session(session).with(csrf()))
+                .andExpect(status().isServiceUnavailable());
+
+        TestTransaction.flagForCommit();
+        assertThrows(UnexpectedRollbackException.class, TestTransaction::end);
+        assertTrue(userRepository.findByEmail(email).isEmpty());
     }
 
     @Test
     void shouldRenewAnExpiredInvitationAndRejectTheOldToken() throws Exception {
         User admin = createActiveUser(UserRole.GLOBAL_ADMIN);
         MockHttpSession session = login(admin.getEmail());
-        Invitation original = preauthorize(session, uniqueEmail());
+        String email = uniqueEmail();
+        Invitation original = preauthorize(session, email);
 
         mockMvc.perform(post(RENEWAL, original.userId()).session(session).with(csrf()))
                 .andExpect(status().isConflict());
@@ -295,6 +343,8 @@ class AccountEnrollmentControllerIntegrationTest {
         assertEquals(original.userId(), renewed.userId());
         assertNotEquals(original.token(), renewed.token());
         assertTrue(renewed.expiresAt().isAfter(OffsetDateTime.now()));
+        verify(invitationEmail).send(email, original.token(), original.expiresAt());
+        verify(invitationEmail).send(email, renewed.token(), renewed.expiresAt());
 
         mockMvc.perform(activationRequest(original.token()).with(csrf()))
                 .andExpect(status().isGone());
@@ -302,6 +352,7 @@ class AccountEnrollmentControllerIntegrationTest {
                 .andExpect(status().isNoContent());
         mockMvc.perform(post(RENEWAL, original.userId()).session(session).with(csrf()))
                 .andExpect(status().isConflict());
+        verifyNoMoreInteractions(invitationEmail);
 
         assertEquals(List.of(
                 new AuditEvent("USER_PREAUTHORIZED", admin.getUserId()),
