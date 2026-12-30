@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpSession;
@@ -19,16 +20,22 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -36,6 +43,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -54,6 +62,7 @@ class FloorPlanControllerIntegrationTest {
     @Autowired JdbcClient jdbc;
     @Autowired UserRepository users;
     @Autowired PasswordEncoder passwords;
+    @Autowired ObjectMapper objectMapper;
 
     @Test
     void publishesAnEmptyPlanAndPreservesTheCurrentPlanUntilReplacement() throws Exception {
@@ -182,6 +191,63 @@ class FloorPlanControllerIntegrationTest {
     }
 
     @Test
+    void returnsTheIngestionTokenOnlyAtCreationAndStoresOnlyItsHash() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        UUID plan = upload(admin);
+        JsonNode created = createCameraOnPlan(admin, plan);
+        UUID cameraId = UUID.fromString(created.path("targetId").asText());
+        String token = created.path("ingestionToken").asText();
+        assertTrue(token.matches("[A-Za-z0-9_-]{43}"));
+        String expectedHash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(token.getBytes(StandardCharsets.US_ASCII)));
+        assertEquals(expectedHash, jdbc.sql("SELECT ingestion_token_hash FROM cameras WHERE id = :id")
+                .param("id", cameraId).query(String.class).single());
+
+        var auditDetails = jdbc.sql("""
+                SELECT details::text FROM audit_events
+                WHERE (subject_camera_id = :cameraId AND event_type = 'CAMERA_CREATED')
+                   OR (subject_floor_plan_id = :planId AND event_type = 'FLOOR_PLAN_POSITION_CHANGED')
+                """).param("cameraId", cameraId).param("planId", plan).query(String.class).list();
+        assertEquals(2, auditDetails.size());
+        assertTrue(auditDetails.stream().noneMatch(details -> details.contains(token) || details.contains(expectedHash)));
+
+        mockMvc.perform(get(PLANS + "/{id}", plan).session(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cameras[0].targetId").value(cameraId.toString()))
+                .andExpect(jsonPath("$.cameras[0].ingestionToken").doesNotHaveJsonPath());
+        mockMvc.perform(get("/api/cameras/{id}", cameraId).session(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ingestionToken").doesNotHaveJsonPath());
+        place(admin, plan, "cameras", cameraId, "{\"x\":0.25,\"y\":0.75}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ingestionToken").doesNotHaveJsonPath());
+    }
+
+    @Test
+    void authenticatesDetectionIngestionWithThePlanCameraTokenOnceActive() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        JsonNode created = createCameraOnPlan(admin, upload(admin));
+        UUID cameraId = UUID.fromString(created.path("targetId").asText());
+        String token = created.path("ingestionToken").asText();
+        UUID eventId = UUID.randomUUID();
+        var detection = post("/api/detection-events")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"eventId":"%s","situationId":"%s","cameraId":"%s","kind":"INICIO","sequence":1,
+                         "detectionType":"SMOKE","priority":"HIGH","detectedAt":"2026-01-01T10:00:00Z"}
+                        """.formatted(eventId, UUID.randomUUID(), cameraId));
+
+        mockMvc.perform(detection).andExpect(status().isUnauthorized());
+        mockMvc.perform(put("/api/cameras/{id}/status", cameraId).session(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ACTIVE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ingestionToken").doesNotHaveJsonPath());
+        mockMvc.perform(detection).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.eventId").value(eventId.toString()));
+    }
+
+    @Test
     void restoresArchivedPlansWithTheirPositionsAndAllowsReassignment() throws Exception {
         MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
         UUID plan = upload(admin);
@@ -204,6 +270,20 @@ class FloorPlanControllerIntegrationTest {
         mockMvc.perform(get(PLANS + "/{id}", plan).session(admin))
                 .andExpect(jsonPath("$.cameras.length()").value(1));
         publish(admin, floor(admin), plan).andExpect(status().isOk());
+    }
+
+    private JsonNode createCameraOnPlan(MockHttpSession admin, UUID plan) throws Exception {
+        var response = mockMvc.perform(post(PLANS + "/{id}/cameras", plan).session(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"technicalReference":"Plan camera","status":"INACTIVE"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.x").value(0.5))
+                .andExpect(jsonPath("$.y").value(0.5))
+                .andReturn().getResponse();
+        return objectMapper.readTree(response.getContentAsString());
     }
 
     private UUID floor(MockHttpSession admin) throws Exception {

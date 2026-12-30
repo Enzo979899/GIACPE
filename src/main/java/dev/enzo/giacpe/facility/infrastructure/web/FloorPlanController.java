@@ -12,6 +12,7 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -83,10 +84,14 @@ public class FloorPlanController {
     }
 
     @PostMapping("/floor-plans/{planId}/cameras")
-    @ResponseStatus(HttpStatus.CREATED)
-    public PositionResponse createCamera(@PathVariable UUID planId,
-                                         @Valid @RequestBody CameraController.CameraRequest request) {
-        return PositionResponse.from(plans.createCamera(planId, request.technicalReference(), request.status()));
+    public ResponseEntity<CreatedCameraPositionResponse> createCamera(@PathVariable UUID planId,
+            @Valid @RequestBody CameraController.CameraRequest request) {
+        var created = plans.createCamera(planId, request.technicalReference(), request.status());
+        Position position = created.position();
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .cacheControl(CacheControl.noStore())
+                .body(new CreatedCameraPositionResponse(
+                        position.targetId(), position.x(), position.y(), created.ingestionToken()));
     }
 
     @PostMapping(path = "/floor-plans", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -206,6 +211,13 @@ public class FloorPlanController {
     public record PositionResponse(UUID targetId, BigDecimal x, BigDecimal y) {
         private static PositionResponse from(Position position) {
             return new PositionResponse(position.targetId(), position.x(), position.y());
+        }
+    }
+
+    public record CreatedCameraPositionResponse(UUID targetId, BigDecimal x, BigDecimal y, String ingestionToken) {
+        @Override
+        public String toString() {
+            return "CreatedCameraPositionResponse[targetId=" + targetId + ", x=" + x + ", y=" + y + "]";
         }
     }
 
