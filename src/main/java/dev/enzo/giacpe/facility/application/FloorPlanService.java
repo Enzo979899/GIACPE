@@ -79,15 +79,16 @@ public class FloorPlanService {
         return floor;
     }
 
-    public Position createCamera(UUID planId, String reference, CameraStatus status) {
+    public CreatedCameraPosition createCamera(UUID planId, String reference, CameraStatus status) {
         UUID actorId = lockAsAdministrator();
         requirePlan(planId);
-        UUID cameraId = cameras.create(reference, status).camera().id();
+        var created = cameras.create(reference, status);
+        UUID cameraId = created.camera().id();
         BigDecimal center = new BigDecimal("0.5");
         Position position = new Position(cameraId, center, center);
         repository.savePosition(planId, position);
         auditPosition(actorId, planId, cameraId, null, position);
-        return position;
+        return new CreatedCameraPosition(position, created.ingestionToken());
     }
 
     public FloorPlan createPlan(String name, Image image) {
@@ -242,4 +243,11 @@ public class FloorPlanService {
     }
 
     public record PlanDetails(FloorPlan plan, List<Position> cameras) {}
+
+    public record CreatedCameraPosition(Position position, String ingestionToken) {
+        @Override
+        public String toString() {
+            return "CreatedCameraPosition[position=" + position + "]";
+        }
+    }
 }
