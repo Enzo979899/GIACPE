@@ -16,7 +16,7 @@ import java.util.UUID;
 @Repository
 public class PostgresCameraRepositoryAdapter implements CameraRepository {
 
-    private static final String SELECT_CAMERA = "SELECT id, technical_reference, status, video_reference, ingestion_token_hash FROM cameras WHERE NOT archived";
+    private static final String SELECT_CAMERA = "SELECT id, technical_reference, status, video_reference, ingestion_token_hash FROM cameras WHERE TRUE";
     private static final RowMapper<Camera> CAMERA_MAPPER = (row, index) -> new Camera(
             row.getObject("id", UUID.class), row.getString("technical_reference"),
             CameraStatus.valueOf(row.getString("status")),
@@ -56,6 +56,8 @@ public class PostgresCameraRepositoryAdapter implements CameraRepository {
 
     @Override
     public void update(Camera camera) {
+        jdbc.sql("UPDATE camera_identities SET technical_reference = :technicalReference WHERE id = :id")
+                .param("id", camera.id()).param("technicalReference", camera.technicalReference()).update();
         save("""
                 UPDATE cameras SET technical_reference = :technicalReference, status = :status,
                     video_reference = :videoReference, ingestion_token_hash = :ingestionTokenHash
@@ -67,7 +69,7 @@ public class PostgresCameraRepositoryAdapter implements CameraRepository {
     public boolean hasEnabledPlan(UUID id) {
         return jdbc.sql("""
                 SELECT EXISTS (
-                    SELECT 1 FROM floor_plan_positions p JOIN floors f ON f.plan_id = p.plan_id
+                    SELECT 1 FROM plan_positions p JOIN plans f ON f.id = p.plan_id
                     WHERE p.camera_id = :id AND f.enabled
                 )
                 """).param("id", id).query(Boolean.class).single();
@@ -75,13 +77,11 @@ public class PostgresCameraRepositoryAdapter implements CameraRepository {
 
     @Override
     public void delete(UUID id) {
-        jdbc.sql("DELETE FROM floor_plan_positions WHERE camera_id = :id").param("id", id).update();
+        jdbc.sql("DELETE FROM plan_positions WHERE camera_id = :id").param("id", id).update();
+        jdbc.sql("DELETE FROM detection_communication WHERE camera_id = :id").param("id", id).update();
+        jdbc.sql("UPDATE camera_identities SET deleted_at = clock_timestamp() WHERE id = :id")
+                .param("id", id).update();
         jdbc.sql("DELETE FROM cameras WHERE id = :id").param("id", id).update();
-    }
-
-    @Override
-    public void archive(UUID id) {
-        jdbc.sql("UPDATE cameras SET archived = TRUE WHERE id = :id").param("id", id).update();
     }
 
     private void save(String sql, Camera camera) {

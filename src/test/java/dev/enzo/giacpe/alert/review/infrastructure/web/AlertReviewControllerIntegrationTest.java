@@ -587,12 +587,15 @@ class AlertReviewControllerIntegrationTest {
         MockHttpSession officer = login(UserRole.FIELD_OFFICER);
         UUID officerId = reviewers.getLast();
         MockHttpSession other = login(UserRole.FIELD_OFFICER);
-        UUID floorId = UUID.randomUUID();
-        jdbc.sql("INSERT INTO floors (id, name) VALUES (:id, 'South')")
-                .param("id", floorId).update();
+        UUID planId = UUID.randomUUID();
+        jdbc.sql("""
+                INSERT INTO plans (id, name, image_type, image_data)
+                VALUES (:id, 'South', 'image/png', decode('00', 'hex'))
+                """)
+                .param("id", planId).update();
         try {
-            jdbc.sql("UPDATE users SET floor_id = :floor WHERE id = :id")
-                    .param("floor", floorId).param("id", officerId).update();
+            jdbc.sql("UPDATE users SET plan_id = :plan WHERE id = :id")
+                    .param("plan", planId).param("id", officerId).update();
             UUID incident = confirm(pending(true), manager);
             UUID unassigned = confirm(pending(true), manager);
 
@@ -628,7 +631,7 @@ class AlertReviewControllerIntegrationTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.responsibleOfficerId").value(officerId.toString()));
 
-            assertEquals(floorId, jdbc.sql("SELECT floor_id FROM users WHERE id = :id")
+            assertEquals(planId, jdbc.sql("SELECT plan_id FROM users WHERE id = :id")
                     .param("id", officerId).query(UUID.class).single());
             assertEquals(1, jdbc.sql("""
                     SELECT count(*) FROM audit_events
@@ -638,8 +641,8 @@ class AlertReviewControllerIntegrationTest {
                     """).param("incident", incident).param("actor", reviewers.getFirst())
                     .param("officer", officerId.toString()).query(Integer.class).single());
         } finally {
-            jdbc.sql("UPDATE users SET floor_id = NULL WHERE id = :id").param("id", officerId).update();
-            jdbc.sql("DELETE FROM floors WHERE id = :id").param("id", floorId).update();
+            jdbc.sql("UPDATE users SET plan_id = NULL WHERE id = :id").param("id", officerId).update();
+            jdbc.sql("DELETE FROM plans WHERE id = :id").param("id", planId).update();
         }
     }
 

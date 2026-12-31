@@ -17,13 +17,13 @@ public interface UserAccessRepository {
 
     List<FieldOfficerOption> findActiveFieldOfficers();
 
-    Optional<FloorAssignment> findFloorAssignment(UUID userId);
+    Optional<PlanAssignment> findPlanAssignment(UUID userId);
 
-    void changeFloor(UUID actorId, UUID userId, UUID previousFloorId, UUID floorId);
+    void changePlan(UUID actorId, UUID userId, UUID previousPlanId, UUID planId);
 
     void appendAuditEvent(String eventType, UUID actorId, User before, User requested);
 
-    record FieldOfficerOption(UUID id, String name, UUID floorId) {}
+    record FieldOfficerOption(UUID id, String name, UUID planId) {}
 
-    record FloorAssignment(UserRole role, UUID floorId, boolean active) {}
+    record PlanAssignment(UserRole role, UUID planId, boolean active) {}
 }

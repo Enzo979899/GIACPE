@@ -1,6 +1,6 @@
 package dev.enzo.giacpe.identity.application;
 
-import dev.enzo.giacpe.identity.application.port.FloorAssignmentLookup;
+import dev.enzo.giacpe.identity.application.port.PlanAssignmentLookup;
 import dev.enzo.giacpe.identity.application.port.UserAccessRepository;
 import dev.enzo.giacpe.identity.application.port.UserSessionRevocation;
 import dev.enzo.giacpe.identity.domain.model.ActivationStatus;
@@ -29,17 +29,17 @@ public class UserAccessService {
     private final UserRepository users;
     private final UserAccessRepository access;
     private final UserSessionRevocation sessions;
-    private final FloorAssignmentLookup floors;
+    private final PlanAssignmentLookup plans;
     private final CurrentActor currentActor;
     private final ApplicationEventPublisher publisher;
 
     public UserAccessService(UserRepository users, UserAccessRepository access,
-                             UserSessionRevocation sessions, FloorAssignmentLookup floors, CurrentActor currentActor,
+                             UserSessionRevocation sessions, PlanAssignmentLookup plans, CurrentActor currentActor,
                              ApplicationEventPublisher publisher) {
         this.users = users;
         this.access = access;
         this.sessions = sessions;
-        this.floors = floors;
+        this.plans = plans;
         this.currentActor = currentActor;
         this.publisher = publisher;
     }
@@ -58,13 +58,13 @@ public class UserAccessService {
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
     @Transactional(readOnly = true)
-    public UUID getFloor(UUID userId) {
-        return requireFieldOfficer(userId).floorId();
+    public UUID getPlan(UUID userId) {
+        return requireFieldOfficer(userId).planId();
     }
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void changeFloor(UUID userId, UUID floorId) {
+    public void changePlan(UUID userId, UUID planId) {
         access.lockAccessChanges();
 
         String actorEmail = currentActor.name();
@@ -74,22 +74,22 @@ public class UserAccessService {
                 .orElseThrow(() -> new AccessDeniedException("An active administrator or manager is required"));
 
         var assignment = requireFieldOfficer(userId);
-        if (floorId != null) {
+        if (planId != null) {
             if (!assignment.active()) {
-                throw new ApplicationException(Kind.CONFLICT, "Only active field officers can be assigned to a floor");
+                throw new ApplicationException(Kind.CONFLICT, "Only active field officers can be assigned to a plan");
             }
-            if (!floors.lockAndExists(floorId)) {
-                throw new ApplicationException(Kind.NOT_FOUND, "Floor not found");
+            if (!plans.lockAndExists(planId)) {
+                throw new ApplicationException(Kind.NOT_FOUND, "Plan not found");
             }
         }
-        access.changeFloor(actor.getUserId(), userId, assignment.floorId(), floorId);
+        access.changePlan(actor.getUserId(), userId, assignment.planId(), planId);
     }
 
-    private UserAccessRepository.FloorAssignment requireFieldOfficer(UUID userId) {
-        var assignment = access.findFloorAssignment(userId)
+    private UserAccessRepository.PlanAssignment requireFieldOfficer(UUID userId) {
+        var assignment = access.findPlanAssignment(userId)
                 .orElseThrow(() -> new ApplicationException(Kind.NOT_FOUND, "User not found"));
         if (assignment.role() != UserRole.FIELD_OFFICER) {
-            throw new ApplicationException(Kind.CONFLICT, "Only field officers can be assigned to a floor");
+            throw new ApplicationException(Kind.CONFLICT, "Only field officers can be assigned to a plan");
         }
         return assignment;
     }
@@ -126,7 +126,7 @@ public class UserAccessService {
                 && (role != UserRole.FIELD_OFFICER || !enabled);
         if (officerAccessRemoved) {
             var assignment = requireFieldOfficer(userId);
-            access.changeFloor(actor.getUserId(), userId, assignment.floorId(), null);
+            access.changePlan(actor.getUserId(), userId, assignment.planId(), null);
         }
         users.save(updated);
         String eventType = user.isEnabled() && !updated.isEnabled()
