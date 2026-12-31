@@ -6,6 +6,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+import java.util.UUID;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class ZoneRemovalMigrationIntegrationTest {
@@ -112,6 +114,51 @@ class ZoneRemovalMigrationIntegrationTest {
                     FROM pg_constraint
                     WHERE conname = 'audit_events_subject_camera_identity_fkey'
                     """));
+        }
+    }
+
+    @Test
+    void preservesPlanActivationHistoryWhenConvertingFloorAuditEvents() {
+        try (var postgres = new PostgreSQLContainer("postgres:17-alpine")) {
+            postgres.start();
+            var dataSource = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+            Flyway.configure().dataSource(dataSource).target("40").load().migrate();
+            JdbcClient jdbc = JdbcClient.create(dataSource);
+            UUID actor = UUID.randomUUID();
+            UUID floor = UUID.randomUUID();
+            UUID plan = UUID.randomUUID();
+
+            jdbc.sql("""
+                    INSERT INTO users (id, name, email, role, activation_status)
+                    VALUES (:id, 'Plan history actor', :email, 'GLOBAL_ADMIN', 'PENDING')
+                    """).param("id", actor).param("email", "plan-history-" + actor + "@example.test").update();
+            jdbc.sql("""
+                    INSERT INTO floor_plans (id, name, image_type, image_data)
+                    VALUES (:id, 'Historical plan', 'image/png', decode('01', 'hex'))
+                    """).param("id", plan).update();
+            jdbc.sql("""
+                    INSERT INTO floors (id, name, plan_id, enabled, archived)
+                    VALUES (:id, 'Historical floor', :planId, TRUE, FALSE)
+                    """).param("id", floor).param("planId", plan).update();
+            jdbc.sql("""
+                    INSERT INTO audit_events (event_type, actor_user_id, subject_floor_id, details)
+                    VALUES
+                        ('FLOOR_PLAN_PUBLISHED', :actor, :floor, jsonb_build_object('planId', :planId)),
+                        ('FLOOR_PLAN_DISABLED', :actor, :floor, jsonb_build_object('planId', :planId))
+                    """).param("actor", actor).param("floor", floor).param("planId", plan).update();
+
+            Flyway.configure().dataSource(dataSource).load().migrate();
+
+            assertEquals(1, jdbc.sql("""
+                    SELECT count(*) FROM audit_events
+                    WHERE event_type = 'PLAN_ACTIVATED'
+                      AND subject_plan_id = :planId
+                    """).param("planId", plan).query(Integer.class).single());
+            assertEquals(1, jdbc.sql("""
+                    SELECT count(*) FROM audit_events
+                    WHERE event_type = 'PLAN_DEACTIVATED'
+                      AND subject_plan_id = :planId
+                    """).param("planId", plan).query(Integer.class).single());
         }
     }
 

@@ -144,13 +144,15 @@ ALTER TABLE audit_events DROP CONSTRAINT audit_events_single_subject;
 
 UPDATE audit_events
 SET subject_plan_id = NULLIF(details ->> 'planId', '')::uuid,
+    subject_floor_id = NULL,
     event_type = CASE event_type
         WHEN 'FLOOR_PLAN_PUBLISHED' THEN 'PLAN_ACTIVATED'
         WHEN 'FLOOR_PLAN_DISABLED' THEN 'PLAN_DEACTIVATED'
         ELSE event_type
     END
 WHERE subject_floor_id IS NOT NULL
-  AND event_type IN ('FLOOR_PLAN_PUBLISHED', 'FLOOR_PLAN_DISABLED');
+  AND event_type IN ('FLOOR_PLAN_PUBLISHED', 'FLOOR_PLAN_DISABLED')
+  AND NULLIF(details ->> 'planId', '') IS NOT NULL;
 
 DELETE FROM audit_events WHERE subject_floor_id IS NOT NULL;
 
