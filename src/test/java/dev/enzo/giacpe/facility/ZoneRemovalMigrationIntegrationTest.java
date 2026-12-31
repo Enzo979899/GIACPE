@@ -57,8 +57,8 @@ class ZoneRemovalMigrationIntegrationTest {
                     JOIN cameras c ON c.id = a.camera_id
                     WHERE a.status = 'CONFIRMED' AND i.status = 'OPEN' AND c.technical_reference = 'Retained camera'
                     """));
-            assertEquals(1, count(jdbc, "SELECT count(*) FROM floor_plan_positions WHERE x = 0.1 AND y = 0.2"));
-            assertEquals(1, count(jdbc, "SELECT count(*) FROM floor_plan_positions"));
+            assertEquals(1, count(jdbc, "SELECT count(*) FROM plan_positions WHERE x = 0.1 AND y = 0.2"));
+            assertEquals(1, count(jdbc, "SELECT count(*) FROM plan_positions"));
             assertEquals(1, count(jdbc, "SELECT count(*) FROM audit_events WHERE details = '{\"status\":\"ACTIVE\"}'"));
             assertEquals(1, count(jdbc, "SELECT count(*) FROM audit_events"));
             assertEquals(0, count(jdbc, """

@@ -56,49 +56,49 @@ public class PostgresUserAccessRepositoryAdapter implements UserAccessRepository
     @Override
     public List<FieldOfficerOption> findActiveFieldOfficers() {
         return jdbc.sql("""
-                SELECT id, name, floor_id
+                SELECT id, name, plan_id
                 FROM users
                 WHERE role = 'FIELD_OFFICER' AND activation_status = 'ACTIVATED' AND enabled
                 ORDER BY name, id
                 """)
                 .query((row, index) -> new FieldOfficerOption(row.getObject("id", UUID.class),
-                        row.getString("name"), row.getObject("floor_id", UUID.class)))
+                        row.getString("name"), row.getObject("plan_id", UUID.class)))
                 .list();
     }
 
     @Override
-    public Optional<FloorAssignment> findFloorAssignment(UUID userId) {
-        return jdbc.sql("SELECT role, floor_id, activation_status, enabled FROM users WHERE id = :id AND NOT archived")
+    public Optional<PlanAssignment> findPlanAssignment(UUID userId) {
+        return jdbc.sql("SELECT role, plan_id, activation_status, enabled FROM users WHERE id = :id AND NOT archived")
                 .param("id", userId)
-                .query((row, index) -> new FloorAssignment(UserRole.valueOf(row.getString("role")),
-                        row.getObject("floor_id", UUID.class),
+                .query((row, index) -> new PlanAssignment(UserRole.valueOf(row.getString("role")),
+                        row.getObject("plan_id", UUID.class),
                         row.getBoolean("enabled") && "ACTIVATED".equals(row.getString("activation_status"))))
                 .optional();
     }
 
     @Override
-    public void changeFloor(UUID actorId, UUID userId, UUID previousFloorId, UUID floorId) {
-        if (Objects.equals(previousFloorId, floorId)) {
+    public void changePlan(UUID actorId, UUID userId, UUID previousPlanId, UUID planId) {
+        if (Objects.equals(previousPlanId, planId)) {
             return;
         }
 
-        jdbc.sql("UPDATE users SET floor_id = :floorId WHERE id = :userId")
+        jdbc.sql("UPDATE users SET plan_id = :planId WHERE id = :userId")
                 .param("userId", userId)
-                .param("floorId", floorId, Types.OTHER)
+                .param("planId", planId, Types.OTHER)
                 .update();
 
         jdbc.sql("""
                 INSERT INTO audit_events (event_type, actor_user_id, subject_user_id, details)
-                VALUES ('USER_FLOOR_CHANGED', :actorId, :userId,
+                VALUES ('USER_PLAN_CHANGED', :actorId, :userId,
                         jsonb_build_object(
-                            'previousFloorId', CAST(:previousFloorId AS uuid),
-                            'floorId', CAST(:floorId AS uuid)
+                            'previousPlanId', CAST(:previousPlanId AS uuid),
+                            'planId', CAST(:planId AS uuid)
                         ))
                 """)
                 .param("actorId", actorId)
                 .param("userId", userId)
-                .param("previousFloorId", previousFloorId, Types.OTHER)
-                .param("floorId", floorId, Types.OTHER)
+                .param("previousPlanId", previousPlanId, Types.OTHER)
+                .param("planId", planId, Types.OTHER)
                 .update();
     }
 
