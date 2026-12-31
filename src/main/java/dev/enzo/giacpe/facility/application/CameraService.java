@@ -2,7 +2,7 @@ package dev.enzo.giacpe.facility.application;
 
 import dev.enzo.giacpe.facility.application.port.ActiveCameraTracking;
 import dev.enzo.giacpe.facility.application.port.CameraRepository;
-import dev.enzo.giacpe.facility.application.port.FloorPlanRepository;
+import dev.enzo.giacpe.facility.application.port.PlanRepository;
 import dev.enzo.giacpe.facility.application.port.CameraRepository.DuplicateTechnicalReferenceException;
 import dev.enzo.giacpe.facility.domain.model.Camera;
 import dev.enzo.giacpe.facility.domain.model.CameraStatus;
@@ -32,10 +32,10 @@ public class CameraService {
     private final CameraRepository cameras;
     private final FacilityAdministrator administrator;
     private final ActiveCameraTracking tracking;
-    private final FloorPlanRepository plans;
+    private final PlanRepository plans;
 
     public CameraService(CameraRepository cameras, FacilityAdministrator administrator,
-                         ActiveCameraTracking tracking, FloorPlanRepository plans) {
+                         ActiveCameraTracking tracking, PlanRepository plans) {
         this.cameras = cameras;
         this.administrator = administrator;
         this.tracking = tracking;
@@ -94,19 +94,9 @@ public class CameraService {
         try {
             cameras.delete(id);
         } catch (DataIntegrityViolationException exception) {
-            throw new ApplicationException(Kind.CONFLICT, "Cameras with operational history must be archived", exception);
+            throw new ApplicationException(Kind.CONFLICT, "The camera cannot be deleted while it is referenced by active data", exception);
         }
         cameras.appendAuditEvent("CAMERA_DELETED", actorId, camera, camera);
-    }
-
-    public void archive(UUID id) {
-        UUID actorId = administrator.currentId();
-        Camera before = cameras.findByIdForUpdate(id)
-                .orElseThrow(() -> new ApplicationException(Kind.NOT_FOUND, "Camera not found"));
-        Camera inactive = saveChange(actorId, before, new Camera(id, before.technicalReference(),
-                CameraStatus.INACTIVE, before.videoReference(), before.ingestionTokenHash()));
-        cameras.archive(id);
-        cameras.appendAuditEvent("CAMERA_ARCHIVED", actorId, before, inactive);
     }
 
     public Optional<Camera> configureVideoSource(UUID id, String videoReference) {

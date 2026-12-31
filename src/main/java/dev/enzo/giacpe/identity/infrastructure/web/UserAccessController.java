@@ -38,7 +38,7 @@ public class UserAccessController {
     @GetMapping("/api/users/field-officers")
     public List<FieldOfficerOptionResponse> listFieldOfficers() {
         return access.listActiveFieldOfficers().stream()
-                .map(officer -> new FieldOfficerOptionResponse(officer.id(), officer.name(), officer.floorId()))
+                .map(officer -> new FieldOfficerOptionResponse(officer.id(), officer.name(), officer.planId()))
                 .toList();
     }
 
@@ -65,28 +65,28 @@ public class UserAccessController {
         }
     }
 
-    @GetMapping("/api/users/{userId}/floor")
-    public FloorResponse getFloor(@PathVariable UUID userId) {
-        return new FloorResponse(access.getFloor(userId));
+    @GetMapping("/api/users/{userId}/plan")
+    public PlanResponse getPlan(@PathVariable UUID userId) {
+        return new PlanResponse(access.getPlan(userId));
     }
 
-    @PutMapping("/api/users/{userId}/floor")
+    @PutMapping("/api/users/{userId}/plan")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void setFloor(@PathVariable UUID userId, @Valid @RequestBody SetFloorRequest request) {
-        access.changeFloor(userId, request.floorId());
+    public void setPlan(@PathVariable UUID userId, @Valid @RequestBody SetPlanRequest request) {
+        access.changePlan(userId, request.planId());
     }
 
-    @DeleteMapping("/api/users/{userId}/floor")
+    @DeleteMapping("/api/users/{userId}/plan")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void removeFloor(@PathVariable UUID userId) {
-        access.changeFloor(userId, null);
+    public void removePlan(@PathVariable UUID userId) {
+        access.changePlan(userId, null);
     }
 
-    public record FieldOfficerOptionResponse(UUID id, String name, UUID floorId) {}
+    public record FieldOfficerOptionResponse(UUID id, String name, UUID planId) {}
 
-    public record FloorResponse(UUID floorId) {}
+    public record PlanResponse(UUID planId) {}
 
-    public record SetFloorRequest(@NotNull UUID floorId) {}
+    public record SetPlanRequest(@NotNull UUID planId) {}
 
     public record UserSummaryResponse(UUID id, String name, String email, UserRole role,
                                       ActivationStatus activationStatus, boolean enabled) {}

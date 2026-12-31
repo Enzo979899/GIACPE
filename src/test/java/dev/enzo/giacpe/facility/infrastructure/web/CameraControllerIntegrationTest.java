@@ -242,7 +242,7 @@ class CameraControllerIntegrationTest {
     }
 
     @Test
-    void canActivateAndArchiveACameraWithoutAZone() throws Exception {
+    void canActivateAndDeleteACameraWithoutAZone() throws Exception {
         MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
         MockHttpSession manager = login(UserRole.MANAGER);
         UUID id = createCamera(admin, "no-zone", "ACTIVE");
@@ -256,43 +256,45 @@ class CameraControllerIntegrationTest {
                                 {"status":"ACTIVE"}
                                 """))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACTIVE"));
+        mockMvc.perform(put(CAMERAS + "/{id}/status", id).session(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"status":"INACTIVE"}
+                                """))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("INACTIVE"));
         mockMvc.perform(delete(CAMERAS + "/{id}", id).session(manager).with(csrf()))
                 .andExpect(status().isForbidden());
         mockMvc.perform(delete(CAMERAS + "/{id}", id).session(admin).with(csrf()))
                 .andExpect(status().isNoContent());
         mockMvc.perform(get(CAMERAS + "/{id}", id).session(admin)).andExpect(status().isNotFound());
-        assertEquals(true, jdbc.sql("SELECT archived FROM cameras WHERE id = :id")
-                .param("id", id).query(Boolean.class).single());
+        assertEquals(0, jdbc.sql("SELECT count(*) FROM cameras WHERE id = :id")
+                .param("id", id).query(Integer.class).single());
     }
 
     @Test
     void deletesAnInactiveCameraAndPreservesItsAuditHistory() throws Exception {
         MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
         UUID id = createCamera(admin, "delete-camera", "ACTIVE");
-        mockMvc.perform(delete(CAMERAS + "/{id}", id).param("permanent", "true").session(admin).with(csrf()))
+        mockMvc.perform(delete(CAMERAS + "/{id}", id).session(admin).with(csrf()))
                 .andExpect(status().isConflict());
         updateCamera(admin, id, "delete-camera", "INACTIVE");
-        mockMvc.perform(delete(CAMERAS + "/{id}", id).param("permanent", "true").session(admin).with(csrf()))
+        mockMvc.perform(delete(CAMERAS + "/{id}", id).session(admin).with(csrf()))
                 .andExpect(status().isNoContent());
         assertEquals(0, jdbc.sql("SELECT count(*) FROM cameras WHERE id = :id")
                 .param("id", id).query(Integer.class).single());
         assertEquals(1, jdbc.sql("""
                 SELECT count(*) FROM audit_events WHERE subject_camera_id = :id AND event_type = 'CAMERA_DELETED'
                 """).param("id", id).query(Integer.class).single());
+        UUID replacement = createCamera(admin, "delete-camera", "INACTIVE");
+        assertNotEquals(id, replacement);
     }
 
     @Test
-    void requiresArchivingACameraWithOnlyCommunicationOutageHistory() throws Exception {
+    void deletesACameraWithOnlyCommunicationOutageHistoryAndPreservesTheOutage() throws Exception {
         MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
         UUID id = createCamera(admin, "camera-with-outage", "ACTIVE");
         UUID outageId = UUID.randomUUID();
         communication.reportFailure(id, outageId, "Connection lost");
         updateCamera(admin, id, "camera-with-outage", "INACTIVE");
-
-        mockMvc.perform(delete(CAMERAS + "/{id}", id).param("permanent", "true").session(admin).with(csrf()))
-                .andExpect(status().isConflict())
-                .andExpect(status().reason("Cameras with operational history must be archived"));
-        mockMvc.perform(get(CAMERAS + "/{id}", id).session(admin)).andExpect(status().isOk());
 
         mockMvc.perform(delete(CAMERAS + "/{id}", id).session(admin).with(csrf()))
                 .andExpect(status().isNoContent());

@@ -69,11 +69,11 @@ public class SecurityConfig {
                         .hasRole("GLOBAL_ADMIN")
                         .requestMatchers(HttpMethod.PUT, "/api/users/*/access")
                         .hasRole("GLOBAL_ADMIN")
-                        .requestMatchers(HttpMethod.GET, "/api/users/field-officers", "/api/users/*/floor")
+                        .requestMatchers(HttpMethod.GET, "/api/users/field-officers", "/api/users/*/plan")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
-                        .requestMatchers(HttpMethod.PUT, "/api/users/*/floor")
+                        .requestMatchers(HttpMethod.PUT, "/api/users/*/plan")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
-                        .requestMatchers(HttpMethod.DELETE, "/api/users/*/floor")
+                        .requestMatchers(HttpMethod.DELETE, "/api/users/*/plan")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
                         .requestMatchers(HttpMethod.GET, "/api/cameras", "/api/cameras/*")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
@@ -83,16 +83,16 @@ public class SecurityConfig {
                         .hasRole("GLOBAL_ADMIN")
                         .requestMatchers(HttpMethod.DELETE, "/api/cameras/*", "/api/users/*")
                         .hasRole("GLOBAL_ADMIN")
-                        .requestMatchers(HttpMethod.GET, "/api/floors", "/api/floors/*", "/api/floor-plans",
-                                "/api/floor-plans/*", "/api/floor-plans/*/image")
+                        .requestMatchers(HttpMethod.GET, "/api/plans",
+                                "/api/plans/*", "/api/plans/*/image")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")
-                        .requestMatchers(HttpMethod.POST, "/api/floors", "/api/floor-plans", "/api/floor-plans/*/cameras")
+                        .requestMatchers(HttpMethod.POST, "/api/plans", "/api/plans/*/cameras")
                         .hasRole("GLOBAL_ADMIN")
-                        .requestMatchers(HttpMethod.PUT, "/api/floors/*/plan", "/api/floors/*/plan/deactivation",
-                                "/api/floor-plans/*/cameras/*", "/api/floor-plans/*/restoration")
+                        .requestMatchers(HttpMethod.PUT, "/api/plans/*/activation", "/api/plans/*/deactivation",
+                                "/api/plans/*/cameras/*", "/api/plans/*/restoration")
                         .hasRole("GLOBAL_ADMIN")
-                        .requestMatchers(HttpMethod.DELETE, "/api/floors/*", "/api/floor-plans/*",
-                                "/api/floor-plans/*/cameras/*")
+                        .requestMatchers(HttpMethod.DELETE, "/api/plans/*",
+                                "/api/plans/*/cameras/*")
                         .hasRole("GLOBAL_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/alerts", "/api/alerts/*", "/api/alerts/*/history",
                                 "/api/alerts/*/evidence", "/api/alerts/*/evidence/*/content")

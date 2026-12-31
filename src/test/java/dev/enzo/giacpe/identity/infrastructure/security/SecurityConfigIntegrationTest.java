@@ -59,7 +59,7 @@ class SecurityConfigIntegrationTest {
         }
 
         mockMvc.perform(get("/v3/api-docs").session(administrator))
-                .andExpect(jsonPath("$.paths['/api/floor-plans']").exists());
+                .andExpect(jsonPath("$.paths['/api/plans']").exists());
     }
 
     private MockHttpSession login(UserRole role) throws Exception {

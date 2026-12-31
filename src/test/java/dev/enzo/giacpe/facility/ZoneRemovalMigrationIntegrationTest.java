@@ -57,14 +57,60 @@ class ZoneRemovalMigrationIntegrationTest {
                     JOIN cameras c ON c.id = a.camera_id
                     WHERE a.status = 'CONFIRMED' AND i.status = 'OPEN' AND c.technical_reference = 'Retained camera'
                     """));
-            assertEquals(1, count(jdbc, "SELECT count(*) FROM floor_plan_positions WHERE x = 0.1 AND y = 0.2"));
-            assertEquals(1, count(jdbc, "SELECT count(*) FROM floor_plan_positions"));
+            assertEquals(1, count(jdbc, "SELECT count(*) FROM plan_positions WHERE x = 0.1 AND y = 0.2"));
+            assertEquals(1, count(jdbc, "SELECT count(*) FROM plan_positions"));
             assertEquals(1, count(jdbc, "SELECT count(*) FROM audit_events WHERE details = '{\"status\":\"ACTIVE\"}'"));
             assertEquals(1, count(jdbc, "SELECT count(*) FROM audit_events"));
             assertEquals(0, count(jdbc, """
                     SELECT count(*) FROM information_schema.columns
                     WHERE table_schema = current_schema()
                       AND (table_name = 'zones' OR column_name IN ('zone_id', 'primary_zone_id', 'subject_zone_id'))
+                    """));
+        }
+    }
+
+    @Test
+    void backfillsIdentitiesForDeletedCamerasBeforeAddingHistoricalForeignKey() {
+        try (var postgres = new PostgreSQLContainer("postgres:17-alpine")) {
+            postgres.start();
+            var dataSource = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+            Flyway.configure().dataSource(dataSource).target("40").load().migrate();
+            JdbcClient jdbc = JdbcClient.create(dataSource);
+
+            jdbc.sql("""
+                    DO $$
+                    DECLARE
+                        camera UUID := gen_random_uuid();
+                        actor UUID := gen_random_uuid();
+                    BEGIN
+                        INSERT INTO users (id, name, email, role, activation_status)
+                        VALUES (actor, 'Deleted camera actor', 'deleted-camera-migration@example.test', 'GLOBAL_ADMIN', 'PENDING');
+                        INSERT INTO cameras (id, technical_reference, status)
+                        VALUES (camera, 'deleted-camera-01', 'INACTIVE');
+                        INSERT INTO audit_events (event_type, actor_user_id, subject_camera_id, details)
+                        VALUES ('CAMERA_DELETED', actor, camera,
+                                jsonb_build_object('technicalReference', 'deleted-camera-01', 'status', 'INACTIVE'));
+                        DELETE FROM cameras WHERE id = camera;
+                    END $$;
+                    """).update();
+
+            Flyway.configure().dataSource(dataSource).load().migrate();
+
+            assertEquals(0, count(jdbc, "SELECT count(*) FROM cameras WHERE technical_reference = 'deleted-camera-01'"));
+            assertEquals(1, count(jdbc, """
+                    SELECT count(*) FROM camera_identities
+                    WHERE technical_reference = 'deleted-camera-01'
+                      AND deleted_at IS NOT NULL
+                    """));
+            assertEquals(1, count(jdbc, """
+                    SELECT count(*) FROM audit_events
+                    WHERE event_type = 'CAMERA_DELETED'
+                      AND details ->> 'technicalReference' = 'deleted-camera-01'
+                    """));
+            assertEquals(1, count(jdbc, """
+                    SELECT count(*)
+                    FROM pg_constraint
+                    WHERE conname = 'audit_events_subject_camera_identity_fkey'
                     """));
         }
     }
