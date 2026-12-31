@@ -1,0 +1,8 @@
+**
+!mvnw
+!.mvn/
+!.mvn/**
+!pom.xml
+!src/
+!src/main/
+!src/main/**

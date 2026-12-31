@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Activar cuenta · GIACPE</title>
+    <style>
+        body { margin: 0; padding: 2rem 1rem; background: #f3f6fa; color: #182337; font: 1rem/1.5 system-ui, sans-serif; }
+        main { max-width: 28rem; margin: 8vh auto 0; padding: clamp(1rem, 5vw, 2rem); background: white; border: 1px solid #d5deea; border-radius: 1rem; }
+        h1 { margin: 0 0 1rem; line-height: 1.2; }
+        label, input, button { display: block; }
+        label { font-weight: 600; }
+        input { box-sizing: border-box; width: 100%; padding: .65rem; border: 1px solid #65748a; border-radius: .4rem; font: inherit; }
+        button { padding: .65rem 1rem; border: 0; border-radius: .4rem; background: #174582; color: white; font: inherit; cursor: pointer; }
+        button:disabled { opacity: .65; cursor: default; }
+        #status:empty { display: none; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>Activa tu cuenta</h1>
+    <noscript>Este formulario necesita JavaScript para activar tu cuenta. Actívalo en el navegador y vuelve a abrir el enlace de invitación.</noscript>
+    <form id="activation-form" method="post" novalidate hidden>
+        <label for="password">Nueva contraseña</label>
+        <input id="password" type="password" autocomplete="new-password" required aria-describedby="password-help">
+        <p id="password-help">Elige una contraseña de entre 8 y 36 caracteres, sin emojis.</p>
+        <button type="submit">Activar cuenta</button>
+    </form>
+    <p id="status" role="status"></p>
+</main>
+<script>
+    const form = document.querySelector('#activation-form');
+    const password = document.querySelector('#password');
+    const button = form.querySelector('button');
+    const status = document.querySelector('#status');
+    const token = new URLSearchParams(location.hash.slice(1)).get('token');
+    const validToken = /^[A-Za-z0-9_-]{43}$/.test(token);
+
+    form.hidden = !validToken;
+    if (!validToken) {
+        status.textContent = 'Falta el código de invitación o está incompleto. Abre el enlace completo que te envió el administrador.';
+    }
+
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (!validToken || button.disabled) return;
+
+        const value = password.value;
+        if (!value.trim()) {
+            status.textContent = 'Introduce una contraseña. No puede estar vacía ni contener solo espacios.';
+            return;
+        }
+        if (value.length < 8 || value.length > 36) {
+            status.textContent = 'La contraseña debe tener entre 8 y 36 caracteres.';
+            return;
+        }
+        if (/[\u20E3\uFE0F]|(?![\x00-\x7F])\p{Emoji}/u.test(value)) {
+            status.textContent = 'La contraseña no puede incluir emojis. Quítalos y vuelve a intentarlo.';
+            return;
+        }
+        if (new TextEncoder().encode(value).length > 72) {
+            status.textContent = 'Esta combinación de caracteres es demasiado larga. Acorta la contraseña o sustituye algunos símbolos por letras o números.';
+            return;
+        }
+
+        button.disabled = true;
+        status.textContent = 'Estamos activando tu cuenta. Espera a que aparezca la confirmación.';
+
+        try {
+            const csrfResponse = await fetch('/api/auth/csrf', { cache: 'no-store' });
+            if (!csrfResponse.ok) {
+                status.textContent = 'No se pudo iniciar la sesión de seguridad del formulario. Recarga la página e inténtalo de nuevo.';
+                return;
+            }
+            const csrf = await csrfResponse.json();
+            const response = await fetch('/api/users/activation', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', [csrf.headerName]: csrf.token },
+                body: JSON.stringify({ token, password: value })
+            });
+
+            if (response.status === 204 || response.status === 410) {
+                form.reset();
+                form.hidden = true;
+                history.replaceState(null, '', location.pathname + location.search);
+                status.textContent = response.status === 204
+                    ? 'Tu cuenta está activa. Ya puedes iniciar sesión con tu correo y la contraseña que acabas de elegir.'
+                    : 'El enlace ha caducado, ya se ha usado o el código no coincide. Si ya activaste tu cuenta, inicia sesión. Si aún no la has activado, pide otro enlace al administrador.';
+            } else if (response.status === 400) {
+                status.textContent = 'El servidor rechazó los datos de activación. Comprueba que abriste el enlace completo y que la contraseña tiene entre 8 y 36 caracteres, sin emojis.';
+            } else if (response.status === 403) {
+                status.textContent = 'El servidor rechazó la comprobación de seguridad. Recarga la página e intenta activar tu cuenta de nuevo.';
+            } else {
+                status.textContent = 'El servidor no pudo confirmar la activación. Vuelve a intentarlo en unos minutos.';
+            }
+        } catch {
+            status.textContent = 'No recibimos una respuesta válida del servidor. Comprueba tu conexión e inténtalo de nuevo.';
+        } finally {
+            button.disabled = false;
+        }
+    });
+</script>
+</body>
+</html>
