@@ -62,3 +62,4 @@ jobs:
           -o StrictHostKeyChecking=yes
           -i ~/.ssh/giacpe_deploy
           giacpe-deploy@homeserver.tailde7a19.ts.net
+          ssh-keygen -y -f ~/.ssh/giacpe_deploy | ssh-keygen -lf -
