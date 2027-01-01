@@ -9,6 +9,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ZoneRemovalMigrationIntegrationTest {
 
@@ -118,14 +119,13 @@ class ZoneRemovalMigrationIntegrationTest {
     }
 
     @Test
-    void preservesPlanActivationHistoryWhenConvertingFloorAuditEvents() {
+    void preservesActivationHistoryAcrossV41AndResumesAtV43() {
         try (var postgres = new PostgreSQLContainer("postgres:17-alpine")) {
             postgres.start();
             var dataSource = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
             Flyway.configure().dataSource(dataSource).target("40").load().migrate();
             JdbcClient jdbc = JdbcClient.create(dataSource);
             UUID actor = UUID.randomUUID();
-            UUID floor = UUID.randomUUID();
             UUID plan = UUID.randomUUID();
 
             jdbc.sql("""
@@ -136,18 +136,34 @@ class ZoneRemovalMigrationIntegrationTest {
                     INSERT INTO floor_plans (id, name, image_type, image_data)
                     VALUES (:id, 'Historical plan', 'image/png', decode('01', 'hex'))
                     """).param("id", plan).update();
+            UUID floor = UUID.randomUUID();
+            jdbc.sql("INSERT INTO floors (id, name, plan_id) VALUES (:id, 'Historical floor', :plan)")
+                    .param("id", floor).param("plan", plan).update();
             jdbc.sql("""
-                    INSERT INTO floors (id, name, plan_id, enabled, archived)
-                    VALUES (:id, 'Historical floor', :planId, TRUE, FALSE)
-                    """).param("id", floor).param("planId", plan).update();
-            jdbc.sql("""
-                    INSERT INTO audit_events (event_type, actor_user_id, subject_floor_id, details)
+                    INSERT INTO audit_events (event_type, actor_user_id, subject_floor_id, occurred_at, details)
                     VALUES
-                        ('FLOOR_PLAN_PUBLISHED', :actor, :floor, jsonb_build_object('planId', :planId)),
-                        ('FLOOR_PLAN_DISABLED', :actor, :floor, jsonb_build_object('planId', :planId))
+                        ('FLOOR_PLAN_PUBLISHED', :actor, :floor, '2026-01-01T10:00:00Z',
+                         jsonb_build_object('planId', :planId, 'note', 'original activation')),
+                        ('FLOOR_PLAN_DISABLED', :actor, :floor, '2026-01-02T10:00:00Z',
+                         jsonb_build_object('planId', :planId, 'note', 'original deactivation'))
                     """).param("actor", actor).param("floor", floor).param("planId", plan).update();
+            var before = jdbc.sql("SELECT id, actor_user_id, occurred_at, details FROM audit_events ORDER BY id")
+                    .query().listOfRows();
 
-            Flyway.configure().dataSource(dataSource).load().migrate();
+            Flyway.configure().dataSource(dataSource).target("42").load().migrate();
+            assertEquals(0, count(jdbc, "SELECT count(*) FROM audit_events"));
+            assertEquals(2, count(jdbc, "SELECT count(*) FROM migration_plan_activation_history"));
+            assertEquals(1545937666, jdbc.sql("SELECT checksum FROM flyway_schema_history WHERE version = '41'")
+                    .query(Integer.class).single());
+
+            var flyway = Flyway.configure().dataSource(dataSource).load();
+            flyway.migrate();
+            flyway.validate();
+            flyway.migrate();
+            assertEquals(before, jdbc.sql("SELECT id, actor_user_id, occurred_at, details FROM audit_events ORDER BY id")
+                    .query().listOfRows());
+            assertTrue(jdbc.sql("SELECT to_regclass('migration_plan_activation_history') IS NULL")
+                    .query(Boolean.class).single());
 
             assertEquals(1, jdbc.sql("""
                     SELECT count(*) FROM audit_events
@@ -159,6 +175,39 @@ class ZoneRemovalMigrationIntegrationTest {
                     WHERE event_type = 'PLAN_DEACTIVATED'
                       AND subject_plan_id = :planId
                     """).param("planId", plan).query(Integer.class).single());
+        }
+    }
+
+    @Test
+    void installsFromScratchWithTheAppliedV41ChecksumAndNoStagingStructures() {
+        try (var postgres = new PostgreSQLContainer("postgres:17-alpine")) {
+            postgres.start();
+            var dataSource = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+            var flyway = Flyway.configure().dataSource(dataSource).load();
+            flyway.migrate();
+            flyway.validate();
+            JdbcClient jdbc = JdbcClient.create(dataSource);
+            assertEquals(1545937666, jdbc.sql("SELECT checksum FROM flyway_schema_history WHERE version = '41'")
+                    .query(Integer.class).single());
+            assertTrue(jdbc.sql("SELECT to_regclass('migration_plan_activation_history') IS NULL")
+                    .query(Boolean.class).single());
+            assertEquals("43", flyway.info().current().getVersion().getVersion());
+        }
+    }
+
+    @Test
+    void upgradesAlreadyMigratedInstallationsWithoutInventingLostHistory() {
+        try (var postgres = new PostgreSQLContainer("postgres:17-alpine")) {
+            postgres.start();
+            var dataSource = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+            Flyway.configure().dataSource(dataSource).skipDefaultCallbacks(true).target("42").load().migrate();
+            var flyway = Flyway.configure().dataSource(dataSource).load();
+            flyway.migrate();
+            flyway.validate();
+            JdbcClient jdbc = JdbcClient.create(dataSource);
+            assertEquals(0, count(jdbc, "SELECT count(*) FROM audit_events"));
+            assertTrue(jdbc.sql("SELECT to_regclass('migration_plan_activation_history') IS NULL")
+                    .query(Boolean.class).single());
         }
     }
 

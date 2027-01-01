@@ -53,6 +53,10 @@ INSERT INTO camera_identities (id, technical_reference, deleted_at)
 SELECT id, technical_reference, CASE WHEN archived THEN clock_timestamp() END
 FROM cameras;
 
+-- V29 deliberately removed the audit foreign key so deleted cameras could keep
+-- their historical events. Recreate identities for those subjects before the
+-- new foreign key is installed. The deterministic fallback keeps migration
+-- possible for legacy events that did not record a technical reference.
 INSERT INTO camera_identities (id, technical_reference, deleted_at)
 SELECT historical.id,
        COALESCE(reference.technical_reference, 'deleted-camera-' || historical.id::text),
@@ -144,15 +148,13 @@ ALTER TABLE audit_events DROP CONSTRAINT audit_events_single_subject;
 
 UPDATE audit_events
 SET subject_plan_id = NULLIF(details ->> 'planId', '')::uuid,
-    subject_floor_id = NULL,
     event_type = CASE event_type
         WHEN 'FLOOR_PLAN_PUBLISHED' THEN 'PLAN_ACTIVATED'
         WHEN 'FLOOR_PLAN_DISABLED' THEN 'PLAN_DEACTIVATED'
         ELSE event_type
     END
 WHERE subject_floor_id IS NOT NULL
-  AND event_type IN ('FLOOR_PLAN_PUBLISHED', 'FLOOR_PLAN_DISABLED')
-  AND NULLIF(details ->> 'planId', '') IS NOT NULL;
+  AND event_type IN ('FLOOR_PLAN_PUBLISHED', 'FLOOR_PLAN_DISABLED');
 
 DELETE FROM audit_events WHERE subject_floor_id IS NOT NULL;
 

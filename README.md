@@ -86,6 +86,16 @@ docker compose up -d --wait postgres
 
 El Compose de este repositorio proporciona PostgreSQL y MinIO; **no inicia el backend**. PostgreSQL escucha en `127.0.0.1:5433` desde el host y los datos quedan en el volumen de Docker.
 
+Flyway mantiene V41 con su checksum aplicado `1545937666`. El callback
+`beforeMigrate__preserve_plan_activation_history.sql` guarda los eventos históricos
+de activación antes de V41 y V43 los restaura como `PLAN_ACTIVATED` y
+`PLAN_DEACTIVATED`, conservando identificadores, actores, fechas y detalles. La
+tabla de respaldo persiste si la actualización se interrumpe y se elimina al
+completar V43. Deben distribuirse ambos archivos y ejecutarse las migraciones con
+las instancias antiguas del backend detenidas. Si V41 ya se ejecutó sin este
+callback, el historial que borró solo puede recuperarse desde un respaldo previo;
+V43 no inventa eventos. Una instalación nueva ejecuta toda la cadena normalmente.
+
 Inicia Spring con el perfil `dev`, que carga el archivo `.env`.
 
 **macOS / Linux**
