@@ -14,6 +14,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -37,10 +38,39 @@ class VideoAnalysisLifecycleTest {
 
     @Test
     void inactiveCameraCannotCreateOrRecoverJobs() {
+        UUID jobId = UUID.randomUUID();
         when(cameras.findByIdForUpdate(cameraId)).thenReturn(Optional.of(camera(CameraStatus.INACTIVE)));
         assertThrows(ApplicationException.class, () -> service.create(cameraId, video()));
-        assertThrows(ApplicationException.class, () -> service.recover(UUID.randomUUID(), cameraId));
         verifyNoInteractions(jobs);
+
+        when(jobs.findById(jobId)).thenReturn(Optional.of(job(jobId, cameraId, AnalysisJob.Status.RUNNING)));
+        var error = assertThrows(ApplicationException.class, () -> service.recover(jobId, cameraId));
+        assertEquals(ApplicationException.Kind.FORBIDDEN, error.kind());
+        verify(jobs, never()).rotateForRecovery(any(), any(), any());
+    }
+
+    @Test
+    void recoveryWithoutMatchingCameraIsForbiddenAndDoesNotRotateToken() {
+        UUID jobId = UUID.randomUUID();
+        when(jobs.findById(jobId)).thenReturn(Optional.of(job(jobId, UUID.randomUUID(), AnalysisJob.Status.RUNNING)));
+        var error = assertThrows(ApplicationException.class, () -> service.recover(jobId, cameraId));
+        assertEquals(ApplicationException.Kind.FORBIDDEN, error.kind());
+        verify(jobs, never()).rotateForRecovery(any(), any(), any());
+        verifyNoInteractions(cameras);
+    }
+
+    @Test
+    void missingCameraCannotRecoverMatchingUnfinishedJob() {
+        UUID jobId = UUID.randomUUID();
+        when(jobs.findById(jobId)).thenReturn(Optional.of(job(jobId, cameraId, AnalysisJob.Status.RUNNING)));
+        when(cameras.findByIdForUpdate(cameraId)).thenReturn(Optional.empty());
+        assertThrows(ApplicationException.class, () -> service.recover(jobId, cameraId));
+        verify(jobs, never()).rotateForRecovery(any(), any(), any());
+    }
+
+    private AnalysisJob job(UUID id, UUID camera, AnalysisJob.Status status) {
+        return new AnalysisJob(id, UUID.randomUUID(), camera, "test.mp4", "video/mp4",
+                1, null, status, null, null, null, null);
     }
 
     private Camera camera(CameraStatus status) {

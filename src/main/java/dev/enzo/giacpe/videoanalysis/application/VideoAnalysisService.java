@@ -125,19 +125,28 @@ public class VideoAnalysisService {
 
     @Transactional
     public RecoveryToken recover(UUID id, UUID cameraId) {
-        String fresh = token();
+        var existing = jobs.findById(id)
+                .filter(job -> job.cameraId().equals(cameraId))
+                .orElseThrow(() -> new ApplicationException(
+                        FORBIDDEN, "Cannot recover analysis for this camera"));
+
+        if (existing.status() == AnalysisJob.Status.SUCCEEDED
+                || existing.status() == AnalysisJob.Status.FAILED) {
+            return new RecoveryToken("TERMINAL", null);
+        }
+
         var camera = cameras.findByIdForUpdate(cameraId)
                 .orElseThrow(() -> new ApplicationException(NOT_FOUND, "Camera not found"));
+
         if (camera.status() != dev.enzo.giacpe.facility.domain.model.CameraStatus.ACTIVE) {
             throw new ApplicationException(FORBIDDEN, "The camera is inactive");
         }
-        if (jobs.rotateForRecovery(id, cameraId, hash(fresh))) return new RecoveryToken("READY", fresh);
-        var existing = jobs.findById(id)
-                .filter(job -> job.cameraId().equals(cameraId))
-                .orElseThrow(() -> new ApplicationException(FORBIDDEN, "Cannot recover analysis for this camera"));
-        if (existing.status() == AnalysisJob.Status.SUCCEEDED || existing.status() == AnalysisJob.Status.FAILED) {
-            return new RecoveryToken("TERMINAL", null);
+
+        String fresh = token();
+        if (jobs.rotateForRecovery(id, cameraId, hash(fresh))) {
+            return new RecoveryToken("READY", fresh);
         }
+
         throw new ApplicationException(CONFLICT, "Cannot recover analysis in its current state");
     }
 
