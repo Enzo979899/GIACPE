@@ -1,11 +1,10 @@
 package dev.enzo.giacpe.facility.infrastructure.web;
 
-import dev.enzo.giacpe.facility.application.FloorPlanService;
-import dev.enzo.giacpe.facility.application.FloorPlanService.PlanDetails;
-import dev.enzo.giacpe.facility.domain.model.FloorPlan;
-import dev.enzo.giacpe.facility.domain.model.FloorPlan.Floor;
-import dev.enzo.giacpe.facility.domain.model.FloorPlan.Image;
-import dev.enzo.giacpe.facility.domain.model.FloorPlan.Position;
+import dev.enzo.giacpe.facility.application.PlanService;
+import dev.enzo.giacpe.facility.application.PlanService.PlanDetails;
+import dev.enzo.giacpe.facility.domain.model.Plan;
+import dev.enzo.giacpe.facility.domain.model.Plan.Image;
+import dev.enzo.giacpe.facility.domain.model.Plan.Position;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
@@ -45,45 +44,32 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 @RestController
 @RequestMapping("/api")
-public class FloorPlanController {
+public class PlanController {
 
     private static final long MAX_IMAGE_BYTES = 10 * 1024 * 1024;
     private static final long MAX_IMAGE_PIXELS = 25_000_000;
 
-    private final FloorPlanService plans;
+    private final PlanService plans;
 
-    public FloorPlanController(FloorPlanService plans) {
+    public PlanController(PlanService plans) {
         this.plans = plans;
     }
 
-    @GetMapping("/floors")
-    public List<FloorResponse> floors(@RequestParam(defaultValue = "false") boolean activeOnly) {
-        return plans.floors().stream().filter(floor -> !activeOnly || floor.enabled()).map(FloorResponse::from).toList();
+    @GetMapping("/plans")
+    public List<PlanResponse> listPlans(@RequestParam(defaultValue = "false") boolean archived,
+                                       @RequestParam(defaultValue = "false") boolean activeOnly) {
+        return (archived ? plans.archivedPlans() : plans.plans()).stream()
+                .filter(plan -> !activeOnly || plan.enabled())
+                .map(PlanResponse::from).toList();
     }
 
-    @GetMapping("/floors/{floorId}")
-    public FloorResponse floor(@PathVariable UUID floorId) {
-        return FloorResponse.from(plans.floor(floorId));
-    }
-
-    @PostMapping("/floors")
-    public ResponseEntity<FloorResponse> createFloor(@Valid @RequestBody FloorRequest request) {
-        Floor floor = plans.createFloor(request.name());
-        return ResponseEntity.created(URI.create("/api/floors/" + floor.id())).body(FloorResponse.from(floor));
-    }
-
-    @GetMapping("/floor-plans")
-    public List<PlanResponse> listPlans(@RequestParam(defaultValue = "false") boolean archived) {
-        return (archived ? plans.archivedPlans() : plans.plans()).stream().map(PlanResponse::from).toList();
-    }
-
-    @PutMapping("/floor-plans/{planId}/restoration")
+    @PutMapping("/plans/{planId}/restoration")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void restorePlan(@PathVariable UUID planId) {
         plans.restorePlan(planId);
     }
 
-    @PostMapping("/floor-plans/{planId}/cameras")
+    @PostMapping("/plans/{planId}/cameras")
     public ResponseEntity<CreatedCameraPositionResponse> createCamera(@PathVariable UUID planId,
             @Valid @RequestBody CameraController.CameraRequest request) {
         var created = plans.createCamera(planId, request.technicalReference(), request.status());
@@ -94,57 +80,50 @@ public class FloorPlanController {
                         position.targetId(), position.x(), position.y(), created.ingestionToken()));
     }
 
-    @PostMapping(path = "/floor-plans", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PostMapping(path = "/plans", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<PlanResponse> createPlan(@Valid @ModelAttribute PlanUpload request) throws IOException {
-        FloorPlan plan = plans.createPlan(request.name(), readImage(request.image()));
-        return ResponseEntity.created(URI.create("/api/floor-plans/" + plan.id())).body(PlanResponse.from(plan));
+        Plan plan = plans.createPlan(request.name(), readImage(request.image()));
+        return ResponseEntity.created(URI.create("/api/plans/" + plan.id())).body(PlanResponse.from(plan));
     }
 
-    @GetMapping("/floor-plans/{planId}")
+    @GetMapping("/plans/{planId}")
     public PlanDetailsResponse plan(@PathVariable UUID planId) {
         PlanDetails details = plans.plan(planId);
         return new PlanDetailsResponse(PlanResponse.from(details.plan()),
                 details.cameras().stream().map(PositionResponse::from).toList());
     }
 
-    @GetMapping("/floor-plans/{planId}/image")
+    @GetMapping("/plans/{planId}/image")
     public ResponseEntity<byte[]> image(@PathVariable UUID planId) {
         Image image = plans.image(planId);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType(image.contentType())).body(image.data());
     }
 
-    @PutMapping("/floors/{floorId}/plan")
-    public FloorResponse publish(@PathVariable UUID floorId, @Valid @RequestBody PublishRequest request) {
-        return FloorResponse.from(plans.publish(
-                floorId, request.planId(), Boolean.TRUE.equals(request.positionsReviewed())));
+    @PutMapping("/plans/{planId}/activation")
+    public PlanResponse activate(@PathVariable UUID planId) {
+        return PlanResponse.from(plans.activate(planId));
     }
 
-    @PutMapping("/floors/{floorId}/plan/deactivation")
+    @PutMapping("/plans/{planId}/deactivation")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void disable(@PathVariable UUID floorId) {
-        plans.disable(floorId);
+    public void disable(@PathVariable UUID planId) {
+        plans.disable(planId);
     }
 
-    @DeleteMapping("/floors/{floorId}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void deleteFloor(@PathVariable UUID floorId) {
-        plans.deleteFloor(floorId);
-    }
-
-    @DeleteMapping("/floor-plans/{planId}")
+    @DeleteMapping("/plans/{planId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void archivePlan(@PathVariable UUID planId) {
         plans.archivePlan(planId);
     }
 
-    @PutMapping("/floor-plans/{planId}/cameras/{cameraId}")
+    @PutMapping("/plans/{planId}/cameras/{cameraId}")
     public PositionResponse saveCamera(@PathVariable UUID planId, @PathVariable UUID cameraId,
                                        @Valid @RequestBody Coordinates coordinates) {
         return PositionResponse.from(plans.savePosition(
                 planId, new Position(cameraId, coordinates.x(), coordinates.y())));
     }
 
-    @DeleteMapping("/floor-plans/{planId}/cameras/{cameraId}")
+    @DeleteMapping("/plans/{planId}/cameras/{cameraId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void removeCamera(@PathVariable UUID planId, @PathVariable UUID cameraId) {
         plans.removePosition(planId, cameraId);
@@ -196,15 +175,9 @@ public class FloorPlanController {
         return new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Only PNG and JPEG are supported");
     }
 
-    public record FloorResponse(UUID id, String name, UUID planId, boolean enabled) {
-        private static FloorResponse from(Floor floor) {
-            return new FloorResponse(floor.id(), floor.name(), floor.planId(), floor.enabled());
-        }
-    }
-
-    public record PlanResponse(UUID id, String name, UUID floorId, boolean enabled) {
-        private static PlanResponse from(FloorPlan plan) {
-            return new PlanResponse(plan.id(), plan.name(), plan.floorId(), plan.enabled());
+    public record PlanResponse(UUID id, String name, boolean enabled) {
+        private static PlanResponse from(Plan plan) {
+            return new PlanResponse(plan.id(), plan.name(), plan.enabled());
         }
     }
 
@@ -223,9 +196,7 @@ public class FloorPlanController {
 
     public record PlanDetailsResponse(PlanResponse plan, List<PositionResponse> cameras) {}
 
-    public record FloorRequest(@NotBlank @Size(max = 150) String name) {}
     public record PlanUpload(@NotBlank @Size(max = 150) String name, @NotNull MultipartFile image) {}
-    public record PublishRequest(@NotNull UUID planId, Boolean positionsReviewed) {}
     public record Coordinates(@NotNull @DecimalMin("0") @DecimalMax("1") BigDecimal x,
                               @NotNull @DecimalMin("0") @DecimalMax("1") BigDecimal y) {}
 }

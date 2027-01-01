@@ -18,8 +18,6 @@ public interface CameraRepository {
 
     void update(Camera camera);
 
-    void archive(UUID id);
-
     boolean hasEnabledPlan(UUID id);
 
     void delete(UUID id);

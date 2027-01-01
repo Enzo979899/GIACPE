@@ -1,18 +1,15 @@
 package dev.enzo.giacpe.facility.application;
 
-import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.Coordinates;
-import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorDeleted;
-import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorCreated;
-import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorPlanDisabled;
-import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.FloorPlanPublished;
-import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.PlanArchived;
-import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.PlanCreated;
-import dev.enzo.giacpe.facility.application.port.FloorPlanAudit.PositionChanged;
-import dev.enzo.giacpe.facility.application.port.FloorPlanRepository;
-import dev.enzo.giacpe.facility.domain.model.FloorPlan.Floor;
-import dev.enzo.giacpe.facility.domain.model.FloorPlan.Image;
-import dev.enzo.giacpe.facility.domain.model.FloorPlan.Position;
-import dev.enzo.giacpe.facility.domain.model.FloorPlan;
+import dev.enzo.giacpe.facility.application.port.PlanAudit.Coordinates;
+import dev.enzo.giacpe.facility.application.port.PlanAudit.PlanArchived;
+import dev.enzo.giacpe.facility.application.port.PlanAudit.PlanActivated;
+import dev.enzo.giacpe.facility.application.port.PlanAudit.PlanCreated;
+import dev.enzo.giacpe.facility.application.port.PlanAudit.PlanDeactivated;
+import dev.enzo.giacpe.facility.application.port.PlanAudit.PositionChanged;
+import dev.enzo.giacpe.facility.application.port.PlanRepository;
+import dev.enzo.giacpe.facility.domain.model.Plan.Image;
+import dev.enzo.giacpe.facility.domain.model.Plan.Position;
+import dev.enzo.giacpe.facility.domain.model.Plan;
 import dev.enzo.giacpe.shared.application.ApplicationException;
 import dev.enzo.giacpe.shared.application.ApplicationException.Kind;
 import dev.enzo.giacpe.facility.domain.model.CameraStatus;
@@ -28,14 +25,14 @@ import java.util.UUID;
 @Service
 @PreAuthorize("hasRole('GLOBAL_ADMIN')")
 @Transactional
-public class FloorPlanService {
+public class PlanService {
 
-    private final FloorPlanRepository repository;
+    private final PlanRepository repository;
     private final FacilityAdministrator administrator;
 
     private final CameraService cameras;
 
-    public FloorPlanService(FloorPlanRepository repository, FacilityAdministrator administrator, CameraService cameras) {
+    public PlanService(PlanRepository repository, FacilityAdministrator administrator, CameraService cameras) {
         this.repository = repository;
         this.administrator = administrator;
         this.cameras = cameras;
@@ -43,19 +40,7 @@ public class FloorPlanService {
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
     @Transactional(readOnly = true)
-    public List<Floor> floors() {
-        return repository.floors();
-    }
-
-    @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
-    @Transactional(readOnly = true)
-    public Floor floor(UUID id) {
-        return requireFloor(id);
-    }
-
-    @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
-    @Transactional(readOnly = true)
-    public List<FloorPlan> plans() {
+    public List<Plan> plans() {
         return repository.plans();
     }
 
@@ -71,14 +56,6 @@ public class FloorPlanService {
         return repository.image(id).orElseThrow(() -> notFound("Plan"));
     }
 
-    public Floor createFloor(String name) {
-        UUID actorId = administrator.currentId();
-        Floor floor = new Floor(UUID.randomUUID(), name.strip(), null, false);
-        repository.insertFloor(floor.id(), floor.name());
-        repository.auditFloor(actorId, floor.id(), new FloorCreated());
-        return floor;
-    }
-
     public CreatedCameraPosition createCamera(UUID planId, String reference, CameraStatus status) {
         UUID actorId = lockAsAdministrator();
         requirePlan(planId);
@@ -91,64 +68,40 @@ public class FloorPlanService {
         return new CreatedCameraPosition(position, created.ingestionToken());
     }
 
-    public FloorPlan createPlan(String name, Image image) {
+    public Plan createPlan(String name, Image image) {
         UUID actorId = administrator.currentId();
-        FloorPlan plan = new FloorPlan(UUID.randomUUID(), name.strip(), null, false);
+        Plan plan = new Plan(UUID.randomUUID(), name.strip(), false);
         repository.insertPlan(plan.id(), plan.name(), image);
         repository.auditPlan(actorId, plan.id(), new PlanCreated());
         return plan;
     }
 
-    public Floor publish(UUID floorId, UUID planId, boolean positionsReviewed) {
+    public Plan activate(UUID planId) {
         UUID actorId = lockAsAdministrator();
-        Floor floor = requireFloor(floorId);
-        FloorPlan plan = requirePlan(planId);
-        if (plan.floorId() != null && !floorId.equals(plan.floorId())) {
-            throw conflict("Only unassigned plans can be loaded onto another floor");
+        Plan plan = requirePlan(planId);
+        if (plan.enabled()) {
+            return plan;
         }
-        if (floor.enabled() && planId.equals(floor.planId())) {
-            return floor;
-        }
-        if (floor.planId() != null && !planId.equals(floor.planId()) && !positionsReviewed) {
-            throw conflict("Review the replacement plan positions before publishing");
-        }
-        if (floor.enabled() && repository.hasActiveCameras(floor.planId())) {
-            throw conflict("The current plan has active cameras");
-        }
-        if (repository.conflictsOnPublish(planId, floorId)) {
+        if (repository.conflictsOnActivation(planId)) {
             throw conflict("A camera is already positioned on another enabled plan");
         }
-        Floor published = new Floor(floorId, floor.name(), planId, true);
-        repository.updateFloor(published);
-        repository.auditFloor(actorId, floorId, new FloorPlanPublished(floor.planId(), planId, positionsReviewed));
-        return published;
+        repository.setEnabled(planId, true);
+        repository.auditPlan(actorId, planId, new PlanActivated());
+        return new Plan(plan.id(), plan.name(), true);
     }
 
-    public void disable(UUID floorId) {
+    public void disable(UUID planId) {
         UUID actorId = lockAsAdministrator();
-        Floor floor = requireFloor(floorId);
-        if (floor.enabled()) {
-            repository.updateFloor(new Floor(floorId, floor.name(), floor.planId(), false));
-            repository.auditFloor(actorId, floorId, new FloorPlanDisabled(floor.planId()));
+        Plan plan = requirePlan(planId);
+        if (plan.enabled()) {
+            repository.setEnabled(planId, false);
+            repository.auditPlan(actorId, planId, new PlanDeactivated());
         }
-    }
-
-    public void deleteFloor(UUID floorId) {
-        UUID actorId = lockAsAdministrator();
-        Floor floor = requireFloor(floorId);
-        if (floor.enabled()) {
-            throw conflict("Disable the plan before deleting the floor");
-        }
-        if (repository.hasAssignedOfficers(floorId)) {
-            throw conflict("Reassign the field officers before deleting the floor");
-        }
-        repository.deleteFloor(floorId);
-        repository.auditFloor(actorId, floorId, new FloorDeleted(floor.planId()));
     }
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
     @Transactional(readOnly = true)
-    public List<FloorPlan> archivedPlans() {
+    public List<Plan> archivedPlans() {
         return repository.archivedPlans();
     }
 
@@ -161,21 +114,20 @@ public class FloorPlanService {
 
     public void archivePlan(UUID planId) {
         UUID actorId = lockAsAdministrator();
-        FloorPlan plan = requirePlan(planId);
+        Plan plan = requirePlan(planId);
         if (plan.enabled()) {
             throw conflict("Disable the plan before archiving it");
         }
-        if (plan.floorId() != null) {
-            Floor floor = requireFloor(plan.floorId());
-            repository.updateFloor(new Floor(floor.id(), floor.name(), null, false));
+        if (repository.hasAssignedOfficers(planId)) {
+            throw conflict("Reassign the field officers before archiving the plan");
         }
         repository.archivePlan(planId);
-        repository.auditPlan(actorId, planId, new PlanArchived(plan.floorId()));
+        repository.auditPlan(actorId, planId, new PlanArchived());
     }
 
     public Position savePosition(UUID planId, Position position) {
         UUID actorId = lockAsAdministrator();
-        FloorPlan plan = requirePlan(planId);
+        Plan plan = requirePlan(planId);
         UUID cameraId = position.targetId();
         if (!repository.lockCamera(cameraId)) {
             throw notFound("Camera");
@@ -193,7 +145,7 @@ public class FloorPlanService {
 
     public void removePosition(UUID planId, UUID cameraId) {
         UUID actorId = lockAsAdministrator();
-        FloorPlan plan = requirePlan(planId);
+        Plan plan = requirePlan(planId);
         var previous = repository.position(planId, cameraId);
         if (previous.isEmpty()) {
             return;
@@ -211,11 +163,7 @@ public class FloorPlanService {
         return actorId;
     }
 
-    private Floor requireFloor(UUID id) {
-        return repository.floor(id).orElseThrow(() -> notFound("Floor"));
-    }
-
-    private FloorPlan requirePlan(UUID id) {
+    private Plan requirePlan(UUID id) {
         return repository.plan(id).orElseThrow(() -> notFound("Plan"));
     }
 
@@ -242,7 +190,7 @@ public class FloorPlanService {
         return new ApplicationException(Kind.NOT_FOUND, resource + " not found");
     }
 
-    public record PlanDetails(FloorPlan plan, List<Position> cameras) {}
+    public record PlanDetails(Plan plan, List<Position> cameras) {}
 
     public record CreatedCameraPosition(Position position, String ingestionToken) {
         @Override
