@@ -1,6 +1,7 @@
 package dev.enzo.giacpe.facility.application;
 
 import dev.enzo.giacpe.facility.application.port.ActiveCameraTracking;
+import dev.enzo.giacpe.facility.application.port.UnfinishedCameraAnalyses;
 import dev.enzo.giacpe.facility.application.port.CameraRepository;
 import dev.enzo.giacpe.facility.application.port.PlanRepository;
 import dev.enzo.giacpe.facility.application.port.CameraRepository.DuplicateTechnicalReferenceException;
@@ -33,13 +34,15 @@ public class CameraService {
     private final FacilityAdministrator administrator;
     private final ActiveCameraTracking tracking;
     private final PlanRepository plans;
+    private final UnfinishedCameraAnalyses analyses;
 
     public CameraService(CameraRepository cameras, FacilityAdministrator administrator,
-                         ActiveCameraTracking tracking, PlanRepository plans) {
+                         ActiveCameraTracking tracking, PlanRepository plans, UnfinishedCameraAnalyses analyses) {
         this.cameras = cameras;
         this.administrator = administrator;
         this.tracking = tracking;
         this.plans = plans;
+        this.analyses = analyses;
     }
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
@@ -88,6 +91,7 @@ public class CameraService {
         if (camera.status() == CameraStatus.ACTIVE || tracking.existsForCamera(id)) {
             throw new ApplicationException(Kind.CONFLICT, "Deactivate the camera and end active tracking before deleting it");
         }
+        requireFinishedAnalyses(id);
         if (cameras.hasEnabledPlan(id)) {
             throw new ApplicationException(Kind.CONFLICT, "Disable the assigned plans before deleting the camera");
         }
@@ -120,6 +124,10 @@ public class CameraService {
             throw new ApplicationException(Kind.CONFLICT, "The camera has active detection tracking");
         }
 
+        if (before.status() == CameraStatus.ACTIVE && after.status() == CameraStatus.INACTIVE) {
+            requireFinishedAnalyses(before.id());
+        }
+
         try {
             cameras.update(after);
         } catch (DuplicateTechnicalReferenceException exception) {
@@ -132,6 +140,12 @@ public class CameraService {
         };
         cameras.appendAuditEvent(eventType, actorId, before, after);
         return after;
+    }
+
+    private void requireFinishedAnalyses(UUID cameraId) {
+        if (analyses.existsForCamera(cameraId)) {
+            throw new ApplicationException(Kind.CONFLICT, "The camera has unfinished video analyses");
+        }
     }
 
     private ApplicationException duplicateReference(DuplicateTechnicalReferenceException cause) {
