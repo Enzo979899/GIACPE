@@ -131,7 +131,9 @@ public class VideoAnalysisService {
                         FORBIDDEN, "Cannot recover analysis for this camera"));
 
         if (existing.status() == AnalysisJob.Status.SUCCEEDED
-                || existing.status() == AnalysisJob.Status.FAILED) {
+                || (existing.status() == AnalysisJob.Status.FAILED
+                    && (existing.errorMessage() == null
+                        || !existing.errorMessage().startsWith("DISPATCH_FAILED:")))) {
             return new RecoveryToken("TERMINAL", null);
         }
 
