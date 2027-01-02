@@ -47,7 +47,7 @@ public class EvidenceWriteService implements CaptureRecorder {
     public boolean record(EvidenceOrigin origin, Type type, Capture capture) {
         UUID id = UUID.randomUUID();
         if (capture instanceof Capture.Image image) {
-            var key = media.store(id, origin.eventId(), image.bytes());
+            var key = media.store(id, origin.eventId(), image.mediaType(), image.bytes());
             if (key.isPresent()) {
                 save(origin, id, type, image.mediaType(), image.bytes().length, null, key.get());
                 return true;
@@ -95,7 +95,7 @@ public class EvidenceWriteService implements CaptureRecorder {
         }
 
         UUID id = previous.map(DetectionEvidence::id).orElseGet(UUID::randomUUID);
-        String key = media.store(id, eventId, bytes)
+        String key = media.store(id, eventId, mediaType, bytes)
                 .orElseThrow(() -> new IllegalStateException("Unable to store delivered evidence"));
         save(event.origin(), id, type, mediaType, bytes.length, null, key);
         events.markEvidenceAvailable(event.alertId());

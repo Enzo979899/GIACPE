@@ -13,6 +13,7 @@ import java.time.Instant;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import dev.enzo.giacpe.videoanalysis.domain.model.AnalysisJob;
+import dev.enzo.giacpe.videoanalysis.application.VideoAnalysisService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,6 +45,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Transactional
 class VideoStreamingIntegrationTest {
     @Autowired private PostgresAnalysisJobRepository repository;
+    @Autowired private VideoAnalysisService service;
     @Autowired private JdbcClient jdbc;
     @Autowired private MockMvc mvc;
 
@@ -123,6 +125,33 @@ class VideoStreamingIntegrationTest {
         assertTrue(repository.completeForCamera(job.id(), cameraId, "{\"ok\":true}"));
         assertFalse(repository.completeForCamera(job.id(), cameraId, "{\"ok\":false}"));
         assertFalse(repository.markStatus(job.id(), token, AnalysisJob.Status.FAILED, null, "late error"));
+    }
+
+    @Test
+    void dispatchFailureRecoveryRotatesTokenAndInvalidatesPreviousToken() throws Exception {
+        UUID cameraId = UUID.randomUUID();
+        jdbc.sql("INSERT INTO cameras (id, technical_reference, status) VALUES (:id, 'recovery-test', 'ACTIVE')")
+                .param("id", cameraId).update();
+        String oldToken = "old-video-token";
+        byte[] oldHash = MessageDigest.getInstance("SHA-256")
+                .digest(oldToken.getBytes(StandardCharsets.US_ASCII));
+        var job = new AnalysisJob(UUID.randomUUID(), UUID.randomUUID(), cameraId, "sample.mp4", "video/mp4",
+                1, null, AnalysisJob.Status.QUEUED, null, null, null, null);
+        repository.save(job, new ByteArrayInputStream(new byte[]{1}), oldHash);
+        repository.markDispatchFailed(job.id(), "response lost");
+        assertEquals(AnalysisJob.Status.FAILED, repository.findById(job.id()).orElseThrow().status());
+
+        var recovery = service.recover(job.id(), cameraId);
+
+        assertEquals("READY", recovery.status());
+        assertEquals(64, recovery.videoToken().length());
+        assertEquals(AnalysisJob.Status.DISPATCHED, repository.findById(job.id()).orElseThrow().status());
+        assertNull(repository.findById(job.id()).orElseThrow().errorMessage());
+        assertFalse(repository.hasValidDownloadToken(job.id(), oldHash));
+        byte[] freshHash = MessageDigest.getInstance("SHA-256")
+                .digest(recovery.videoToken().getBytes(StandardCharsets.US_ASCII));
+        assertTrue(repository.hasValidDownloadToken(job.id(), freshHash));
+        assertFalse(repository.rotateForRecovery(job.id(), UUID.randomUUID(), oldHash));
     }
 
     @Test

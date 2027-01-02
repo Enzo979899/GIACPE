@@ -64,13 +64,85 @@ class VideoAnalysisLifecycleTest {
         UUID jobId = UUID.randomUUID();
         when(jobs.findById(jobId)).thenReturn(Optional.of(job(jobId, cameraId, AnalysisJob.Status.RUNNING)));
         when(cameras.findByIdForUpdate(cameraId)).thenReturn(Optional.empty());
-        assertThrows(ApplicationException.class, () -> service.recover(jobId, cameraId));
+        var error = assertThrows(ApplicationException.class, () -> service.recover(jobId, cameraId));
+        assertEquals(ApplicationException.Kind.NOT_FOUND, error.kind());
+        verify(jobs, never()).rotateForRecovery(any(), any(), any());
+    }
+
+    @Test
+    void dispatchFailureCanRecoverWithMatchingActiveCamera() {
+        UUID jobId = UUID.randomUUID();
+        when(jobs.findById(jobId)).thenReturn(Optional.of(
+                job(jobId, cameraId, AnalysisJob.Status.FAILED, "DISPATCH_FAILED: response lost")));
+        when(cameras.findByIdForUpdate(cameraId)).thenReturn(Optional.of(camera(CameraStatus.ACTIVE)));
+        when(jobs.rotateForRecovery(eq(jobId), eq(cameraId), any())).thenReturn(true);
+
+        var recovery = service.recover(jobId, cameraId);
+
+        assertEquals("READY", recovery.status());
+        assertEquals(64, recovery.videoToken().length());
+        verify(jobs).rotateForRecovery(eq(jobId), eq(cameraId), any());
+    }
+
+    @Test
+    void completedAndDefinitivelyFailedJobsRemainTerminal() {
+        for (var terminal : new AnalysisJob[]{
+                job(UUID.randomUUID(), cameraId, AnalysisJob.Status.SUCCEEDED),
+                job(UUID.randomUUID(), cameraId, AnalysisJob.Status.FAILED, "analysis failed"),
+                job(UUID.randomUUID(), cameraId, AnalysisJob.Status.FAILED)}) {
+            when(jobs.findById(terminal.id())).thenReturn(Optional.of(terminal));
+            var recovery = service.recover(terminal.id(), cameraId);
+            assertEquals("TERMINAL", recovery.status());
+            assertEquals(null, recovery.videoToken());
+        }
+        verify(jobs, never()).rotateForRecovery(any(), any(), any());
+        verifyNoInteractions(cameras);
+    }
+
+    @Test
+    void existingUnfinishedStatesRemainRecoverable() {
+        when(cameras.findByIdForUpdate(cameraId)).thenReturn(Optional.of(camera(CameraStatus.ACTIVE)));
+        when(jobs.rotateForRecovery(any(), eq(cameraId), any())).thenReturn(true);
+        for (var status : new AnalysisJob.Status[]{
+                AnalysisJob.Status.QUEUED, AnalysisJob.Status.DISPATCHED, AnalysisJob.Status.RUNNING}) {
+            UUID jobId = UUID.randomUUID();
+            when(jobs.findById(jobId)).thenReturn(Optional.of(job(jobId, cameraId, status)));
+            assertEquals("READY", service.recover(jobId, cameraId).status());
+            verify(jobs).rotateForRecovery(eq(jobId), eq(cameraId), any());
+        }
+    }
+
+    @Test
+    void rejectedRotationDoesNotIssueRecoveryToken() {
+        UUID jobId = UUID.randomUUID();
+        when(jobs.findById(jobId)).thenReturn(Optional.of(
+                job(jobId, cameraId, AnalysisJob.Status.FAILED, "DISPATCH_FAILED: timeout")));
+        when(cameras.findByIdForUpdate(cameraId)).thenReturn(Optional.of(camera(CameraStatus.ACTIVE)));
+
+        var error = assertThrows(ApplicationException.class, () -> service.recover(jobId, cameraId));
+        assertEquals(ApplicationException.Kind.CONFLICT, error.kind());
+        verify(jobs).rotateForRecovery(eq(jobId), eq(cameraId), any());
+    }
+
+    @Test
+    void inactiveCameraCannotRecoverDispatchFailure() {
+        UUID jobId = UUID.randomUUID();
+        when(jobs.findById(jobId)).thenReturn(Optional.of(
+                job(jobId, cameraId, AnalysisJob.Status.FAILED, "DISPATCH_FAILED: timeout")));
+        when(cameras.findByIdForUpdate(cameraId)).thenReturn(Optional.of(camera(CameraStatus.INACTIVE)));
+
+        var error = assertThrows(ApplicationException.class, () -> service.recover(jobId, cameraId));
+        assertEquals(ApplicationException.Kind.FORBIDDEN, error.kind());
         verify(jobs, never()).rotateForRecovery(any(), any(), any());
     }
 
     private AnalysisJob job(UUID id, UUID camera, AnalysisJob.Status status) {
+        return job(id, camera, status, null);
+    }
+
+    private AnalysisJob job(UUID id, UUID camera, AnalysisJob.Status status, String error) {
         return new AnalysisJob(id, UUID.randomUUID(), camera, "test.mp4", "video/mp4",
-                1, null, status, null, null, null, null);
+                1, null, status, null, error, null, null);
     }
 
     private Camera camera(CameraStatus status) {
