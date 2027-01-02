@@ -54,6 +54,7 @@ jobs:
           chmod 600 ~/.ssh/giacpe_deploy
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
+          ssh-keygen -y -f ~/.ssh/giacpe_deploy | ssh-keygen -lf -
 
       - name: Deploy
         run: >
