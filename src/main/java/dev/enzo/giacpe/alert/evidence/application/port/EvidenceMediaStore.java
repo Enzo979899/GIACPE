@@ -5,7 +5,7 @@ import java.util.UUID;
 
 public interface EvidenceMediaStore {
 
-    Optional<String> store(UUID evidenceId, UUID eventId, byte[] bytes);
+    Optional<String> store(UUID evidenceId, UUID eventId, String mediaType, byte[] bytes);
 
     Optional<byte[]> read(UUID evidenceId, String storageKey);
 

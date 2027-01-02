@@ -28,7 +28,7 @@ class PostgresEvidenceMediaStore implements EvidenceMediaStore {
     }
 
     @Override
-    public Optional<String> store(UUID evidenceId, UUID eventId, byte[] bytes) {
+    public Optional<String> store(UUID evidenceId, UUID eventId, String mediaType, byte[] bytes) {
         return template.execute((ConnectionCallback<Optional<String>>) connection -> {
             var savepoint = connection.setSavepoint();
             try (var insert = connection.prepareStatement("""
