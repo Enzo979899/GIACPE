@@ -5,6 +5,7 @@ import dev.enzo.giacpe.videoanalysis.domain.model.AnalysisJob;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -57,6 +58,43 @@ public class VideoAnalysisController {
         StreamingResponseBody body = output -> service.downloadTo(id, token, output);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .contentType(MediaType.parseMediaType(content.mediaType())).contentLength(content.sizeBytes()).body(body);
+    }
+
+    @GetMapping("/api/video-analysis/jobs/{id}/playback")
+    ResponseEntity<StreamingResponseBody> playback(@PathVariable UUID id,
+            @RequestHeader(value = HttpHeaders.RANGE, required = false) String range) {
+        var job = service.find(id);
+        long size = job.sizeBytes();
+        long start = 0;
+        long end = size - 1;
+        if (range != null) {
+            if (!range.matches("bytes=\\d+-\\d*")) {
+                return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                        .header(HttpHeaders.CONTENT_RANGE, "bytes */" + size).build();
+            }
+            String[] bounds = range.substring(6).split("-", -1);
+            try {
+                start = Long.parseLong(bounds[0]);
+                if (!bounds[1].isEmpty()) end = Math.min(end, Long.parseLong(bounds[1]));
+            } catch (NumberFormatException exception) {
+                return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                        .header(HttpHeaders.CONTENT_RANGE, "bytes */" + size).build();
+            }
+            if (start >= size || end < start) {
+                return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                        .header(HttpHeaders.CONTENT_RANGE, "bytes */" + size).build();
+            }
+        }
+        long offset = start;
+        long length = end - start + 1;
+        StreamingResponseBody body = output -> service.playback(id, offset, length, output);
+        var response = ResponseEntity.status(range == null ? HttpStatus.OK : HttpStatus.PARTIAL_CONTENT)
+                .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.ACCEPT_RANGES, "bytes")
+                .contentType(MediaType.parseMediaType(job.mediaType()))
+                .contentLength(length);
+        if (range != null) response.header(HttpHeaders.CONTENT_RANGE, "bytes " + start + "-" + end + "/" + size);
+        return response.body(body);
     }
 
     @PutMapping(path = "/api/video-analysis/jobs/{id}/status", consumes = MediaType.APPLICATION_JSON_VALUE)

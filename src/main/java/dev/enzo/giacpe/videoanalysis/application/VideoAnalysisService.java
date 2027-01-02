@@ -69,6 +69,12 @@ public class VideoAnalysisService {
     }
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
+    public void playback(UUID id, long start, long length, OutputStream output) throws IOException {
+        find(id);
+        jobs.streamPlayback(id, start, length, output);
+    }
+
+    @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
     public List<AnalysisJob> findAll() {
         return jobs.findAll();
     }

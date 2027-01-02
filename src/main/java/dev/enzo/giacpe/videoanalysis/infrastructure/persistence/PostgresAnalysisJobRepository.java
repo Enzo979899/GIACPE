@@ -120,6 +120,28 @@ class PostgresAnalysisJobRepository implements AnalysisJobRepository {
     }
 
     @Override
+    public void streamPlayback(UUID id, long start, long length, OutputStream output) throws IOException {
+        try {
+            long offset = start;
+            long end = start + length;
+            while (offset < end) {
+                int chunk = (int) Math.min(1024 * 1024, end - offset);
+                byte[] part = jdbc.sql("""
+                        SELECT substring(content from :offset for :chunk)
+                        FROM video_analysis.jobs WHERE id = :id
+                        """).param("offset", Math.toIntExact(offset + 1)).param("chunk", chunk).param("id", id)
+                        .query(byte[].class).optional()
+                        .orElseThrow(() -> new IOException("Video unavailable"));
+                if (part.length == 0) throw new IOException("Unexpected end of video");
+                output.write(part);
+                offset += part.length;
+            }
+        } catch (UncheckedIOException error) {
+            throw error.getCause();
+        }
+    }
+
+    @Override
     public boolean hasValidDownloadToken(UUID id, byte[] downloadTokenHash) {
         return jdbc.sql("""
                 SELECT EXISTS (

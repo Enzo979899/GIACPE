@@ -92,6 +92,38 @@ class MinioAnalysisJobRepository implements AnalysisJobRepository {
         return true;
     }
 
+    @Override
+    public void streamPlayback(UUID id, long start, long length, OutputStream output) throws IOException {
+        String key = jdbc.sql("SELECT object_key FROM video_analysis.jobs WHERE id = :id")
+                .param("id", id).query(String.class).optional().orElse(null);
+        if (key == null) {
+            long offset = start;
+            while (offset < start + length) {
+                int chunk = (int) Math.min(1024 * 1024, start + length - offset);
+                byte[] part = jdbc.sql("""
+                        SELECT substring(content from :offset for :chunk)
+                        FROM video_analysis.jobs WHERE id = :id
+                        """).param("offset", Math.toIntExact(offset + 1)).param("chunk", chunk).param("id", id)
+                        .query(byte[].class).optional().orElseThrow(() -> new IOException("Video unavailable"));
+                if (part.length == 0) throw new IOException("Unexpected end of video");
+                output.write(part);
+                offset += part.length;
+            }
+            return;
+        }
+        try (var input = storage.open(key)) {
+            input.skipNBytes(start);
+            long remaining = length;
+            byte[] buffer = new byte[1024 * 1024];
+            while (remaining > 0) {
+                int read = input.read(buffer, 0, (int) Math.min(buffer.length, remaining));
+                if (read < 0) throw new IOException("Unexpected end of video");
+                output.write(buffer, 0, read);
+                remaining -= read;
+            }
+        }
+    }
+
     @Override public boolean hasValidDownloadToken(UUID id, byte[] token) {
         return jdbc.sql("SELECT EXISTS (SELECT 1 FROM video_analysis.jobs WHERE id=:id AND download_token_hash=:token)")
                 .param("id", id).param("token", token).query(Boolean.class).single();

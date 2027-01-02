@@ -19,6 +19,8 @@ public interface AnalysisJobRepository {
 
     boolean streamContent(UUID id, byte[] downloadTokenHash, OutputStream output) throws IOException;
 
+    void streamPlayback(UUID id, long start, long length, OutputStream output) throws IOException;
+
     boolean hasValidDownloadToken(UUID id, byte[] downloadTokenHash);
 
     void markDispatched(UUID id);

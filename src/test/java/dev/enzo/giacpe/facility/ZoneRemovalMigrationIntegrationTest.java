@@ -191,7 +191,7 @@ class ZoneRemovalMigrationIntegrationTest {
                     .query(Integer.class).single());
             assertTrue(jdbc.sql("SELECT to_regclass('migration_plan_activation_history') IS NULL")
                     .query(Boolean.class).single());
-            assertEquals("43", flyway.info().current().getVersion().getVersion());
+            assertEquals("45", flyway.info().current().getVersion().getVersion());
         }
     }
 

@@ -157,6 +157,14 @@ Una cámara puede tener posición en un solo plano, aunque esté desactivado o a
 
 Spring recibe el vídeo desde el frontend, conserva el original, envía el trabajo al servicio Python y recibe estados, eventos, evidencias e informes. Los tokens de ingestión de cámara se generan al crear cámaras; no deben incluirse en la interfaz de usuario, logs ni ficheros versionados.
 
+La visualización de detecciones conserva el MP4 original. La IA entrega lotes de recuadros normalizados mediante `PUT /api/video-analysis/jobs/{id}/detections/{sequence}` con token de trabajo. Los usuarios autorizados consultan los lotes con `GET /api/video-analysis/jobs/{id}/detections?fromMs=0&toMs=5000` y reproducen el original con `GET /api/video-analysis/jobs/{id}/playback`, que admite rangos HTTP. Estos recuadros son observaciones del detector y no equivalen a incidencias confirmadas.
+
+Durante el análisis, Python envía `PUT /api/video-analysis/jobs/{id}/progress` con el token del trabajo. `GET /api/video-analysis/jobs/{id}/events` usa la sesión de administrador global o gestor y emite eventos SSE `progress` con identificador reanudable, modelo, fase y segundo procesado, y `complete` al finalizar. Los lotes y eventos persisten en PostgreSQL mediante las migraciones V44 y V45. La consulta de detecciones sin intervalo sigue disponible para clientes anteriores.
+
+`GET /api/video-analysis/jobs/{id}/detections/status` distingue los trabajos anteriores sin datos visuales de los trabajos completados sin recuadros. `available` indica que se recibieron datos visuales o de progreso y `complete` requiere además que el trabajo haya terminado correctamente.
+
+Para desplegarlo, aplica primero las migraciones y el backend, luego la IA y finalmente el frontend. Verifica las rutas de reproducción y SSE a través del proxy. Los trabajos anteriores sin datos visuales siguen pudiendo reproducir el MP4 si el archivo continúa disponible.
+
 Consulta los [contratos Python–Spring](https://github.com/Enzo979899/GIACPE-IA/tree/dev/docs/contracts). La URL de descarga configurada en Spring debe coincidir con `SPRING_BASE_URL` de Python (sin barra final). La supervisión por heartbeat está desactivada por defecto para análisis de vídeos pregrabados.
 
 ## Pruebas y compilación

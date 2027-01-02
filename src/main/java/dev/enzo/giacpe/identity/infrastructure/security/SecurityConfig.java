@@ -125,6 +125,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/video-analysis/jobs")
                         .hasRole("GLOBAL_ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/video-analysis/jobs", "/api/video-analysis/jobs/*",
+                                "/api/video-analysis/jobs/*/playback",
+                                "/api/video-analysis/jobs/*/events",
+                                "/api/video-analysis/jobs/*/detections",
+                                "/api/video-analysis/jobs/*/detections/status",
                                 "/api/video-analysis/jobs/*/unassociated-evidence",
                                 "/api/video-analysis/jobs/*/unassociated-evidence/*/content")
                         .hasAnyRole("GLOBAL_ADMIN", "MANAGER")

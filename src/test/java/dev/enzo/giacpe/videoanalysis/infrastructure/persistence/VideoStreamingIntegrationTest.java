@@ -52,6 +52,90 @@ class VideoStreamingIntegrationTest {
     @Autowired private UserRepository users;
     @Autowired private UserDetailsService principals;
 
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void playbackAndVisualDetectionsRespectSessionAndJobToken() throws Exception {
+        UUID cameraId = UUID.randomUUID();
+        jdbc.sql("INSERT INTO cameras (id, technical_reference, status) VALUES (:id, 'visual-test', 'ACTIVE')")
+                .param("id", cameraId).update();
+        String token = "visual-token";
+        byte[] content = "sample-video-content".getBytes(StandardCharsets.UTF_8);
+        var job = new AnalysisJob(UUID.randomUUID(), UUID.randomUUID(), cameraId, "sample.mp4", "video/mp4",
+                content.length, null, AnalysisJob.Status.QUEUED, null, null, null, null);
+        repository.save(job, new ByteArrayInputStream(content),
+                MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.US_ASCII)));
+        try {
+        var manager = viewer(UserRole.MANAGER);
+        String base = "/api/video-analysis/jobs/" + job.id();
+        mvc.perform(get(base + "/playback")).andExpect(status().isUnauthorized());
+        mvc.perform(get(base + "/playback").with(viewer(UserRole.FIELD_OFFICER)))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(base + "/detections").with(manager)).andExpect(status().isOk())
+                .andExpect(content().json("[]"));
+        mvc.perform(get(base + "/detections/status").with(manager)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value(false));
+        String batch = "[{\"second\":0.1,\"type\":\"GUN\",\"model\":\"yolo11m\",\"confidence\":0.8,\"box\":[0.1,0.2,0.3,0.4]}]";
+        mvc.perform(put(base + "/detections/0").header("Authorization", "Bearer bad")
+                .contentType("application/json").content(batch)).andExpect(status().isForbidden());
+        mvc.perform(put(base + "/detections/1").header("Authorization", "Bearer " + token)
+                .contentType("application/json").content(batch.replace("0.1,0.2,0.3,0.4", "0.9,0.2,0.3,0.4")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put(base + "/detections/0").header("Authorization", "Bearer " + token)
+                .contentType("application/json").content(batch)).andExpect(status().isNoContent());
+        mvc.perform(put(base + "/detections/0").header("Authorization", "Bearer " + token)
+                .contentType("application/json").content(batch)).andExpect(status().isNoContent());
+        mvc.perform(get(base + "/detections").with(manager)).andExpect(status().isOk())
+                .andExpect(content().json(batch));
+        mvc.perform(get(base + "/detections?fromMs=200&toMs=400").with(manager))
+                .andExpect(status().isOk()).andExpect(content().json("[]"));
+        mvc.perform(get(base + "/events")).andExpect(status().isUnauthorized());
+        mvc.perform(get(base + "/events").with(viewer(UserRole.FIELD_OFFICER)))
+                .andExpect(status().isForbidden());
+        repository.markDispatched(job.id());
+        assertTrue(repository.markStatus(job.id(),
+                MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.US_ASCII)),
+                AnalysisJob.Status.RUNNING, null, null));
+        String progress = "{\"sequence\":0,\"model\":\"yolo11m\",\"phase\":\"RUNNING\",\"processedSecond\":1.0}";
+        mvc.perform(put(base + "/progress").header("Authorization", "Bearer bad")
+                .contentType("application/json").content(progress)).andExpect(status().isForbidden());
+        mvc.perform(put(base + "/progress").header("Authorization", "Bearer " + token)
+                .contentType("application/json").content(progress)).andExpect(status().isNoContent());
+        mvc.perform(put(base + "/progress").header("Authorization", "Bearer " + token)
+                .contentType("application/json").content(progress)).andExpect(status().isNoContent());
+        mvc.perform(put(base + "/progress").header("Authorization", "Bearer " + token)
+                .contentType("application/json").content(progress.replace("1.0", "2.0")))
+                .andExpect(status().isConflict());
+        assertEquals(1, jdbc.sql("SELECT count(*) FROM video_analysis.visual_progress_events WHERE job_id = :id")
+                .param("id", job.id()).query(Integer.class).single());
+        var pending = mvc.perform(get(base + "/playback").with(manager).header("Range", "bytes=7-11"))
+                .andExpect(request().asyncStarted()).andReturn();
+        mvc.perform(asyncDispatch(pending)).andExpect(status().isPartialContent())
+                .andExpect(header().string("Content-Range", "bytes 7-11/" + content.length))
+                .andExpect(content().bytes(java.util.Arrays.copyOfRange(content, 7, 12)));
+        assertTrue(repository.completeForCamera(job.id(), cameraId, "{}"));
+        mvc.perform(get(base + "/detections/status").with(manager)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.complete").value(true));
+        var stream = mvc.perform(get(base + "/events").with(manager))
+                .andExpect(request().asyncStarted()).andReturn();
+        String streamed = mvc.perform(asyncDispatch(stream)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertTrue(streamed.contains("event:progress"));
+        assertTrue(streamed.contains("event:complete"));
+        long eventId = jdbc.sql("SELECT id FROM video_analysis.visual_progress_events WHERE job_id = :id")
+                .param("id", job.id()).query(Long.class).single();
+        var replay = mvc.perform(get(base + "/events").with(manager)
+                .header("Last-Event-ID", Long.toString(eventId)))
+                .andExpect(request().asyncStarted()).andReturn();
+        String resumed = mvc.perform(asyncDispatch(replay)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertFalse(resumed.contains("event:progress"));
+        assertTrue(resumed.contains("event:complete"));
+        } finally {
+            jdbc.sql("DELETE FROM video_analysis.jobs WHERE id = :id").param("id", job.id()).update();
+            jdbc.sql("DELETE FROM cameras WHERE id = :id").param("id", cameraId).update();
+        }
+    }
+
     private RequestPostProcessor viewer(UserRole role) {
         UUID id = UUID.randomUUID();
         String email = id + "@example.com";

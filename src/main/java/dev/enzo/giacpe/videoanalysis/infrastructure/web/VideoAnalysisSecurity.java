@@ -20,7 +20,9 @@ class VideoAnalysisSecurity {
         var paths = PathPatternRequestMatcher.withDefaults();
         return http.securityMatcher(new OrRequestMatcher(
                         paths.matcher(HttpMethod.GET, "/api/video-analysis/jobs/*/video"),
-                        paths.matcher(HttpMethod.PUT, "/api/video-analysis/jobs/*/status")))
+                        paths.matcher(HttpMethod.PUT, "/api/video-analysis/jobs/*/status"),
+                        paths.matcher(HttpMethod.PUT, "/api/video-analysis/jobs/*/detections/*"),
+                        paths.matcher(HttpMethod.PUT, "/api/video-analysis/jobs/*/progress")))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(requests -> requests.anyRequest().permitAll())
