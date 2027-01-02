@@ -31,9 +31,15 @@ class ObjectStorageEvidenceMediaStore implements EvidenceMediaStore {
     }
 
     @Override
-    public Optional<String> store(UUID evidenceId, UUID eventId, byte[] bytes) {
-        String key = PREFIX + evidenceId + "/" + UUID.randomUUID();
-        if (!storage.put(key, "application/octet-stream", bytes)) {
+    public Optional<String> store(UUID evidenceId, UUID eventId, String mediaType, byte[] bytes) {
+        String extension = switch (mediaType) {
+            case "image/jpeg" -> ".jpg";
+            case "image/png" -> ".png";
+            case "video/mp4" -> ".mp4";
+            default -> "";
+        };
+        String key = PREFIX + evidenceId + "/" + UUID.randomUUID() + extension;
+        if (!storage.put(key, mediaType, bytes)) {
             return Optional.empty();
         }
         registerRollbackCleanup(key);
