@@ -151,6 +151,8 @@ La API de aplicación se agrupa bajo `/api`. Las escrituras de la consola web us
 
 Los planos son independientes entre sí: se crean desactivados, pueden coexistir varios planos activos y se activan o desactivan individualmente mediante `PUT /api/plans/{planId}/activation` y `PUT /api/plans/{planId}/deactivation`. La consulta `GET /api/plans?activeOnly=true` devuelve únicamente los activos. Los efectivos se asignan directamente con `GET|PUT|DELETE /api/users/{userId}/plan`; el campo de respuesta es `planId`.
 
+Una cámara puede tener posición en un solo plano, aunque esté desactivado o archivado. `GET /api/cameras?unassigned=true` devuelve las cámaras libres. Para trasladar una cámara, retira primero su posición del plano de origen. El editor recibe HTTP 409 si otra operación la vinculó entretanto.
+
 `DELETE /api/cameras/{id}` siempre elimina definitivamente la cámara y ya no acepta el parámetro `permanent`. Las cámaras eliminadas dejan de autenticarse, pero sus alertas, detecciones, incidencias, evidencias, trabajos de vídeo, interrupciones de comunicación y auditoría conservan el identificador histórico.
 
 Spring recibe el vídeo desde el frontend, conserva el original, envía el trabajo al servicio Python y recibe estados, eventos, evidencias e informes. Los tokens de ingestión de cámara se generan al crear cámaras; no deben incluirse en la interfaz de usuario, logs ni ficheros versionados.

@@ -10,6 +10,8 @@ public interface CameraRepository {
 
     List<Camera> findAll();
 
+    List<Camera> findUnassigned();
+
     Optional<Camera> findById(UUID id);
 
     Optional<Camera> findByIdForUpdate(UUID id);

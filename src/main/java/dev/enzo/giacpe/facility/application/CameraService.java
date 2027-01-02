@@ -53,6 +53,12 @@ public class CameraService {
 
     @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
     @Transactional(readOnly = true)
+    public List<Camera> unassigned() {
+        return cameras.findUnassigned();
+    }
+
+    @PreAuthorize("hasAnyRole('GLOBAL_ADMIN', 'MANAGER')")
+    @Transactional(readOnly = true)
     public Optional<Camera> find(UUID id) {
         return cameras.findById(id);
     }

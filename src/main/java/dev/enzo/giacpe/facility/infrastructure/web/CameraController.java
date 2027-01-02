@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
@@ -37,8 +38,8 @@ public class CameraController {
     }
 
     @GetMapping
-    public List<CameraResponse> list() {
-        return cameras.list().stream().map(CameraResponse::from).toList();
+    public List<CameraResponse> list(@RequestParam(defaultValue = "false") boolean unassigned) {
+        return (unassigned ? cameras.unassigned() : cameras.list()).stream().map(CameraResponse::from).toList();
     }
 
     @GetMapping("/{id}")

@@ -94,14 +94,16 @@ class PlanControllerIntegrationTest {
         JsonNode created = createCameraOnPlan(admin, first, "shared-camera");
         UUID camera = UUID.fromString(created.path("targetId").asText());
 
-        place(admin, second, camera, "{\"x\":0.25,\"y\":0.75}").andExpect(status().isOk());
+        mockMvc.perform(get("/api/cameras").param("unassigned", "true").session(admin))
+                .andExpect(jsonPath("$[?(@.id == '%s')]".formatted(camera)).isEmpty());
+        place(admin, second, camera, "{\"x\":0.25,\"y\":0.75}").andExpect(status().isConflict());
+        mockMvc.perform(get(PLANS + "/{id}", second).session(admin))
+                .andExpect(jsonPath("$.cameras.length()").value(0));
         mockMvc.perform(put(PLANS + "/{id}/activation", first).session(admin).with(csrf()))
                 .andExpect(status().isOk());
         mockMvc.perform(put(PLANS + "/{id}/activation", second).session(admin).with(csrf()))
-                .andExpect(status().isConflict());
-        mockMvc.perform(get(PLANS + "/{id}", second).session(admin))
-                .andExpect(jsonPath("$.cameras[0].targetId").value(camera.toString()))
-                .andExpect(jsonPath("$.cameras[0].x").value(0.25));
+                .andExpect(status().isOk());
+        place(admin, second, camera, "{\"x\":0.25,\"y\":0.75}").andExpect(status().isConflict());
         mockMvc.perform(delete(PLANS + "/{id}/cameras/{camera}", first, camera)
                         .session(admin).with(csrf()))
                 .andExpect(status().isConflict());
@@ -110,8 +112,9 @@ class PlanControllerIntegrationTest {
         mockMvc.perform(delete(PLANS + "/{id}/cameras/{camera}", first, camera)
                         .session(admin).with(csrf()))
                 .andExpect(status().isNoContent());
-        mockMvc.perform(put(PLANS + "/{id}/activation", second).session(admin).with(csrf()))
-                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/cameras").param("unassigned", "true").session(admin))
+                .andExpect(jsonPath("$[?(@.id == '%s')]".formatted(camera)).isNotEmpty());
+        place(admin, second, camera, "{\"x\":0.25,\"y\":0.75}").andExpect(status().isOk());
     }
 
     @Test

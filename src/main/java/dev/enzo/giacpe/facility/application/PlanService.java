@@ -132,8 +132,8 @@ public class PlanService {
         if (!repository.lockCamera(cameraId)) {
             throw notFound("Camera");
         }
-        if (plan.enabled() && repository.conflicts(planId, cameraId)) {
-            throw conflict("The camera is already positioned on another enabled plan");
+        if (repository.conflicts(planId, cameraId)) {
+            throw conflict("The camera is already positioned on another plan");
         }
         Position previous = repository.position(planId, cameraId).orElse(null);
         if (!samePosition(previous, position)) {

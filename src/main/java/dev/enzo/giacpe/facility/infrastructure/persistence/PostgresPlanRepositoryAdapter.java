@@ -128,8 +128,8 @@ public class PostgresPlanRepositoryAdapter implements PlanRepository {
     public boolean conflicts(UUID planId, UUID cameraId) {
         return jdbc.sql("""
                 SELECT EXISTS (
-                    SELECT 1 FROM plan_positions p JOIN plans f ON f.id = p.plan_id
-                    WHERE f.enabled AND p.plan_id <> :planId AND p.camera_id = :cameraId
+                    SELECT 1 FROM plan_positions p
+                    WHERE p.plan_id <> :planId AND p.camera_id = :cameraId
                 )
                 """).param("planId", planId).param("cameraId", cameraId).query(Boolean.class).single();
     }
@@ -143,7 +143,7 @@ public class PostgresPlanRepositoryAdapter implements PlanRepository {
                         ON candidate.camera_id = existing.camera_id
                     JOIN cameras c ON c.id = candidate.camera_id
                     JOIN plans f ON f.id = existing.plan_id
-                    WHERE candidate.plan_id = :planId AND f.enabled
+                    WHERE candidate.plan_id = :planId AND existing.plan_id <> :planId AND f.enabled
                 )
                 """).param("planId", planId).query(Boolean.class).single();
     }

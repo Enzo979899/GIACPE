@@ -35,6 +35,14 @@ public class PostgresCameraRepositoryAdapter implements CameraRepository {
     }
 
     @Override
+    public List<Camera> findUnassigned() {
+        return jdbc.sql(SELECT_CAMERA + """
+                 AND NOT EXISTS (SELECT 1 FROM plan_positions p WHERE p.camera_id = cameras.id)
+                 ORDER BY technical_reference
+                """).query(CAMERA_MAPPER).list();
+    }
+
+    @Override
     public Optional<Camera> findById(UUID id) {
         return jdbc.sql(SELECT_CAMERA + " AND id = :id")
                 .param("id", id).query(CAMERA_MAPPER).optional();
