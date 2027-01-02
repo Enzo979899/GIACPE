@@ -86,6 +86,43 @@ class CameraControllerIntegrationTest {
         }
     }
 
+    @Test
+    @Transactional
+    void unfinishedAnalysesPreventDeactivationAndDeletionUntilTerminal() throws Exception {
+        MockHttpSession admin = login(UserRole.GLOBAL_ADMIN);
+        UUID camera = createCamera(admin, "analysis-guard-" + UUID.randomUUID(), "ACTIVE");
+        UUID job = UUID.randomUUID();
+        jdbc.sql("""
+                INSERT INTO video_analysis.jobs
+                    (id, video_id, camera_id, file_name, media_type, size_bytes, content,
+                     download_token_hash, status)
+                VALUES (:id, :video, :camera, 'test.mp4', 'video/mp4', 1,
+                        decode('00', 'hex'), decode('00', 'hex'), 'QUEUED')
+                """).param("id", job).param("video", UUID.randomUUID()).param("camera", camera).update();
+        for (String state : List.of("QUEUED", "DISPATCHED", "RUNNING")) {
+            jdbc.sql("UPDATE video_analysis.jobs SET status = :state WHERE id = :id")
+                    .param("state", state).param("id", job).update();
+            mockMvc.perform(put(CAMERAS + "/{id}/status", camera).session(admin).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"INACTIVE\"}"))
+                    .andExpect(status().isConflict());
+            mockMvc.perform(cameraRequest(put(CAMERAS + "/{id}", camera),
+                            "analysis-guard", "INACTIVE").session(admin).with(csrf()))
+                    .andExpect(status().isConflict());
+            // Also protect inactive cameras left by older versions of the application.
+            jdbc.sql("UPDATE cameras SET status = 'INACTIVE' WHERE id = :id").param("id", camera).update();
+            mockMvc.perform(delete(CAMERAS + "/{id}", camera).session(admin).with(csrf()))
+                    .andExpect(status().isConflict());
+            jdbc.sql("UPDATE cameras SET status = 'ACTIVE' WHERE id = :id").param("id", camera).update();
+        }
+        jdbc.sql("UPDATE video_analysis.jobs SET status = 'SUCCEEDED' WHERE id = :id")
+                .param("id", job).update();
+        mockMvc.perform(put(CAMERAS + "/{id}/status", camera).session(admin).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"INACTIVE\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete(CAMERAS + "/{id}", camera).session(admin).with(csrf()))
+                .andExpect(status().isNoContent());
+    }
+
     private UUID createCamera(MockHttpSession admin, String reference, String cameraStatus)
             throws Exception {
         String location = mockMvc.perform(cameraRequest(post(CAMERAS), reference, cameraStatus)
